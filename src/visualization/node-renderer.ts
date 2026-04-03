@@ -127,8 +127,9 @@ export class NodeRenderer {
       .attr('fill', style.color)
       .attr('stroke', this.getStrokeColor(style))
       .attr('stroke-width', this.getStrokeWidth(style))
-      .style('filter', this.getFilter(style));
-    
+      .style('filter', this.getFilter(style))
+      .append('title').text(`${node.name}\n${node.id}\nState: ${node.state}`);
+
     // Node name
     container.append('text')
       .attr('class', 'node-label')
@@ -167,8 +168,9 @@ export class NodeRenderer {
       .attr('fill', style.color)
       .attr('stroke', this.getStrokeColor(style))
       .attr('stroke-width', this.getStrokeWidth(style))
-      .style('filter', this.getFilter(style));
-    
+      .style('filter', this.getFilter(style))
+      .append('title').text(`${node.name}\n${node.id}\nState: ${node.state}`);
+
     container.append('text')
       .attr('class', 'node-label')
       .attr('text-anchor', 'middle')
@@ -198,13 +200,14 @@ export class NodeRenderer {
       .attr('stroke', this.getStrokeColor(style))
       .attr('stroke-width', this.getStrokeWidth(style))
       .attr('stroke-dasharray', style.dashArray ?? null)
-      .style('filter', this.getFilter(style));
-    
+      .style('filter', this.getFilter(style))
+      .append('title').text(`${node.name}\n${node.id}\nState: ${node.state}`);
+
     container.append('text')
       .attr('class', 'node-label')
       .attr('text-anchor', 'middle')
       .attr('dy', '0.35em')
-      .text(this.truncateLabel(node.name, radius * 1.5))
+      .text(this.truncateLabel(node.name, radius))
       .style('font-size', `${Math.max(8, radius / 2)}px`)
       .style('fill', 'white');
     
@@ -396,11 +399,13 @@ export class NodeRenderer {
   }
   
   /**
-   * Truncate label if too long
+   * Truncate label to fit inside a circle of the given radius.
+   * Rough estimate: ~6px per character at font-size 10px.
    */
-  private truncateLabel(label: string, maxWidth: number): string {
-    if (label.length <= maxWidth / 6) return label;
-    return label.substring(0, Math.floor(maxWidth / 6) - 2) + '...';
+  private truncateLabel(label: string, radius: number): string {
+    const maxChars = Math.max(3, Math.floor((radius * 2) / 6));
+    if (label.length <= maxChars) return label;
+    return label.substring(0, maxChars - 1) + '…';
   }
   
   /**

@@ -5,6 +5,57 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Cromwell Workflow Visualizer</title>
   <link rel="stylesheet" href="/styles.css">
+  <style>
+    #node-tooltip {
+      position: fixed;
+      display: none;
+      background: rgba(20, 20, 30, 0.92);
+      color: #e8e8e8;
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 6px;
+      padding: 10px 14px;
+      font-family: monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      max-width: 360px;
+      pointer-events: none;
+      z-index: 9999;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    }
+    #node-tooltip .tt-name {
+      font-size: 13px;
+      font-weight: bold;
+      color: #fff;
+      margin-bottom: 4px;
+      word-break: break-all;
+    }
+    #node-tooltip .tt-row {
+      display: flex;
+      gap: 8px;
+    }
+    #node-tooltip .tt-label {
+      color: #888;
+      flex-shrink: 0;
+    }
+    #node-tooltip .tt-value {
+      color: #cce;
+      word-break: break-all;
+    }
+    #node-tooltip .tt-state-Running    { color: #3498db; }
+    #node-tooltip .tt-state-Done       { color: #27ae60; }
+    #node-tooltip .tt-state-Failed     { color: #e74c3c; font-weight: bold; }
+    #node-tooltip .tt-state-RetryableFailure { color: #f39c12; }
+    #node-tooltip .tt-state-PartialFailure   { color: #e67e22; }
+    #node-tooltip .tt-state-QueuedInCromwell { color: #95a5a6; }
+    #node-tooltip .tt-state-Unknown    { color: #7f8c8d; }
+    #node-tooltip .tt-failure {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+      color: #e74c3c;
+      font-size: 11px;
+    }
+  </style>
 </head>
 <body>
   <div id="app">
@@ -12,6 +63,111 @@
     <div id="graph-container"></div>
     <div id="node-details"></div>
   </div>
+  <div id="node-tooltip"></div>
+  <script src="/vendor/d3/d3.min.js"></script>
   <script src="/cromwell-visualizer.umd.js"></script>
+  <script>
+    (async function () {
+      const tooltip = document.getElementById('node-tooltip');
+
+      // Move tooltip near cursor
+      document.addEventListener('mousemove', (e) => {
+        if (tooltip.style.display === 'block') {
+          const pad = 14;
+          let x = e.clientX + pad;
+          let y = e.clientY + pad;
+          // Keep inside viewport
+          const rect = tooltip.getBoundingClientRect();
+          if (x + rect.width > window.innerWidth)  x = e.clientX - rect.width - pad;
+          if (y + rect.height > window.innerHeight) y = e.clientY - rect.height - pad;
+          tooltip.style.left = x + 'px';
+          tooltip.style.top  = y + 'px';
+        }
+      });
+
+      function showTooltip(node) {
+        const stateClass = 'tt-state-' + (node.state || 'Unknown').replace(/\s+/g, '');
+
+        let html = `<div class="tt-name">${escHtml(node.name)}</div>`;
+        html += row('Type', node.type || '—');
+        html += row('ID',   node.id   || '—');
+        html += row('State', `<span class="${stateClass}">${node.state || 'Unknown'}</span>`);
+
+        if (node.start) {
+          const started = new Date(node.start).toLocaleString();
+          html += row('Started', started);
+        }
+        if (node.duration != null) {
+          html += row('Duration', formatDuration(node.duration));
+        }
+        if (node.returnCode != null) {
+          html += row('Return code', node.returnCode);
+        }
+        if (node.subWorkflowId) {
+          html += row('Sub-workflow', node.subWorkflowId);
+        }
+        if (node.scatter) {
+          const p = node.scatter.progress;
+          html += row('Shards', `${p.done} done / ${p.running} running / ${p.failed} failed / ${p.total} total`);
+        }
+        if (node.failures && node.failures.length > 0) {
+          const msgs = node.failures.map(f => escHtml(f.message)).join('<br>');
+          html += `<div class="tt-failure">${msgs}</div>`;
+        }
+
+        tooltip.innerHTML = html;
+        tooltip.style.display = 'block';
+      }
+
+      function hideTooltip() {
+        tooltip.style.display = 'none';
+      }
+
+      function row(label, value) {
+        return `<div class="tt-row"><span class="tt-label">${label}:</span><span class="tt-value">${value}</span></div>`;
+      }
+
+      function escHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+      }
+
+      function formatDuration(ms) {
+        if (ms < 1000) return ms + ' ms';
+        const s = Math.floor(ms / 1000);
+        if (s < 60) return s + 's';
+        const m = Math.floor(s / 60), sec = s % 60;
+        if (m < 60) return `${m}m ${sec}s`;
+        const h = Math.floor(m / 60), min = m % 60;
+        return `${h}h ${min}m`;
+      }
+
+      // URL param ?workflow=<uuid> overrides the server default
+      const params = new URLSearchParams(window.location.search);
+      const config = await fetch('/config').then(r => r.json());
+
+      const workflowId = params.get('workflow') || config.workflowId;
+      const wdlFile    = params.get('wdl')      || config.wdlFile;
+
+      if (!workflowId) {
+        document.getElementById('graph-container').textContent =
+          'No workflow ID provided. Add ?workflow=<uuid> to the URL.';
+        return;
+      }
+
+      CromwellWorkflowVisualizer.visualize({
+        container: document.getElementById('graph-container'),
+        cromwellUrl: '',  // empty = relative URLs → routed through /api proxy on this server
+        workflowId,
+        wdlFile:    wdlFile    || undefined,
+        autoPoll:   true,
+        pollInterval: 5000,
+        onNodeHover: (node) => node ? showTooltip(node) : hideTooltip(),
+        onError: (err) => console.error('Visualizer error:', err),
+      });
+    })();
+  </script>
 </body>
 </html>
