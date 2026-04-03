@@ -22,6 +22,9 @@ export class PollManager {
   private retryCount: number = 0;
   // Caches metadata for completed sub-workflows so they are never re-fetched
   private completedCache: Map<string, CromwellMetadata> = new Map();
+  // Tracks workflow IDs confirmed as leaves (no nested sub-workflows) so the
+  // probe request is skipped and the expanded fetch is used directly each cycle
+  private leafCache: Set<string> = new Set();
 
   constructor(client: CromwellClient) {
     this.client = client;
@@ -57,6 +60,7 @@ export class PollManager {
     this.isPollingFlag = false;
     this.isPaused = false;
     this.completedCache.clear();
+    this.leafCache.clear();
   }
 
   pause(): void {
@@ -88,7 +92,7 @@ export class PollManager {
     }
 
     try {
-      const metadata = await this.client.fetchMetadataTree(this.workflowId, this.completedCache);
+      const metadata = await this.client.fetchMetadataTree(this.workflowId, this.completedCache, this.leafCache);
       this.retryCount = 0;
       this.callback?.(metadata);
       

@@ -46,39 +46,60 @@ export class CromwellClient {
   }
 
   /**
-   * Fetch metadata recursively by fetching each sub-workflow individually
-   * rather than using expandSubWorkflows=true (which times out on large workflows).
+   * Fetch metadata recursively, fetching each sub-workflow individually to avoid
+   * the timeout / "HTTP unsupported" failures caused by expandSubWorkflows=true
+   * at the root level (which inlines the entire tree in one huge response).
    *
-   * Completed sub-workflows are stored in `cache` and never re-fetched,
-   * so repeated poll cycles only fetch what is still running.
-   *
-   * Scattered sub-workflows (shardIndex >= 0) are intentionally skipped —
-   * their aggregate status from the parent call is sufficient for rendering,
-   * and fetching hundreds of shards individually would overwhelm Cromwell.
+   * Strategy:
+   * - Non-leaf workflows (those whose calls include further sub-workflow UUIDs)
+   *   are fetched with expandSubWorkflows=false and recursed into.
+   * - Leaf workflows (those whose calls are all tasks with no nested sub-workflows)
+   *   are fetched a second time with expandSubWorkflows=true so Cromwell inlines
+   *   full task detail (shards, conditional branches, etc.).  Once a workflow ID
+   *   is confirmed as a leaf it is recorded in `leafCache` so future poll cycles
+   *   skip the probe request and go straight to the expanded fetch.
+   * - Completed sub-workflows (Done/Failed/Aborted) are stored in `completedCache`
+   *   and never re-fetched across poll cycles.
+   * - Scattered sub-workflows (shardIndex >= 0) are skipped at every level —
+   *   their aggregate status in the parent call is sufficient for rendering, and
+   *   fetching hundreds of shards individually would overwhelm Cromwell.
    */
   async fetchMetadataTree(
     workflowId: string,
-    cache: Map<string, CromwellMetadata> = new Map()
+    completedCache: Map<string, CromwellMetadata> = new Map(),
+    leafCache: Set<string> = new Set()
   ): Promise<CromwellMetadata> {
+    // Leaf already confirmed on a prior cycle — fetch expanded directly.
+    if (leafCache.has(workflowId)) {
+      return this.getMetadata(workflowId, { expandSubWorkflows: true });
+    }
+
     const metadata = await this.getMetadata(workflowId, { expandSubWorkflows: false });
 
+    const subAttempts = Object.values(metadata.calls ?? {}).flatMap(attempts =>
+      attempts.filter(a => a.subWorkflowId != null && a.shardIndex < 0)
+    );
+
+    if (subAttempts.length === 0) {
+      // Leaf: no nested sub-workflows.  Re-fetch with expansion for full task detail.
+      leafCache.add(workflowId);
+      return this.getMetadata(workflowId, { expandSubWorkflows: true });
+    }
+
+    // Non-leaf: recurse into each non-scattered sub-workflow.
     const results = await Promise.allSettled(
-      Object.values(metadata.calls ?? {}).flatMap(attempts =>
-        attempts
-          .filter(a => a.subWorkflowId != null && a.shardIndex < 0)
-          .map(async attempt => {
-            const subId = attempt.subWorkflowId!;
-            if (cache.has(subId)) {
-              attempt.subWorkflowMetadata = cache.get(subId);
-              return;
-            }
-            const subMeta = await this.fetchMetadataTree(subId, cache);
-            attempt.subWorkflowMetadata = subMeta;
-            if (CromwellClient.TERMINAL_STATUSES.has(attempt.executionStatus)) {
-              cache.set(subId, subMeta);
-            }
-          })
-      )
+      subAttempts.map(async attempt => {
+        const subId = attempt.subWorkflowId!;
+        if (completedCache.has(subId)) {
+          attempt.subWorkflowMetadata = completedCache.get(subId);
+          return;
+        }
+        const subMeta = await this.fetchMetadataTree(subId, completedCache, leafCache);
+        attempt.subWorkflowMetadata = subMeta;
+        if (CromwellClient.TERMINAL_STATUSES.has(attempt.executionStatus)) {
+          completedCache.set(subId, subMeta);
+        }
+      })
     );
 
     results
