@@ -56,9 +56,30 @@
       color: #e74c3c;
       font-size: 11px;
     }
+    #node-tooltip a.tt-link {
+      color: #7ab8f5;
+      text-decoration: underline;
+      word-break: break-all;
+    }
+    #node-tooltip a.tt-link:hover { color: #aad4ff; }
+    #workflow-header {
+      font-family: monospace;
+      font-size: 12px;
+      padding: 6px 12px;
+      background: rgba(20,20,30,0.85);
+      color: #aaa;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    #workflow-header a { color: #7ab8f5; text-decoration: underline; }
+    #workflow-header a:hover { color: #aad4ff; }
   </style>
 </head>
 <body>
+  <div id="workflow-header"></div>
   <div id="app">
     <div id="controls"></div>
     <div id="graph-container"></div>
@@ -71,6 +92,7 @@
     (async function () {
       const tooltip = document.getElementById('node-tooltip');
       let hideTimer = null;
+      let rootWorkflowId = null;  // Cromwell UUID for the root workflow (set after config loads)
 
       // While the tooltip is visible and the cursor is outside it, keep it
       // anchored near wherever it was last positioned (don't chase the cursor).
@@ -105,16 +127,36 @@
         hideTimer = setTimeout(() => { tooltip.style.display = 'none'; }, 200);
       }
 
+      function metadataUrl(uuid) {
+        return `/api/workflows/v1/${uuid}/metadata`;
+      }
+
+      function metadataLink(uuid) {
+        const url = metadataUrl(uuid);
+        return `<a class="tt-link" href="${url}" target="_blank" rel="noopener">${escHtml(uuid)}</a>`;
+      }
+
       function showTooltip(node) {
         clearTimeout(hideTimer);
         hideTimer = null;
 
         const stateClass = 'tt-state-' + (node.state || 'Unknown').replace(/\s+/g, '');
 
+        // Determine Cromwell UUID for this node (root workflow or sub-workflow)
+        const cromwellId = node.type === 'workflow' ? rootWorkflowId
+                         : node.type === 'subworkflow' ? (node.subWorkflowId || null)
+                         : null;
+
         let html = `<div class="tt-name">${escHtml(node.name)}</div>`;
         html += row('Type', node.type || '—');
-        html += row('ID',   node.id   || '—');
+        // Graph node ID (always plain text — it's the qualified name, not a UUID)
+        html += row('Graph ID', node.id || '—');
         html += row('State', `<span class="${stateClass}">${node.state || 'Unknown'}</span>`);
+
+        // Cromwell UUID row — linked to metadata endpoint when available
+        if (cromwellId) {
+          html += row('Workflow ID', metadataLink(cromwellId));
+        }
 
         if (node.start) {
           html += row('Started', new Date(node.start).toLocaleString());
@@ -124,9 +166,6 @@
         }
         if (node.returnCode != null) {
           html += row('Return code', node.returnCode);
-        }
-        if (node.subWorkflowId) {
-          html += row('Sub-workflow', node.subWorkflowId);
         }
         if (node.scatter) {
           const p = node.scatter.progress;
@@ -178,6 +217,21 @@
           'No workflow ID provided. Add ?workflow=<uuid> to the URL.';
         return;
       }
+
+      // Make the UUID available to showTooltip for the root workflow node
+      rootWorkflowId = workflowId;
+
+      // Populate the header bar with config info
+      const header = document.getElementById('workflow-header');
+      const metaUrl = metadataUrl(workflowId);
+      let headerHtml = `<span>Workflow: <a href="${metaUrl}" target="_blank" rel="noopener">${escHtml(workflowId)}</a></span>`;
+      if (config.cromwellUrl) {
+        headerHtml += `<span style="color:#666">Cromwell: ${escHtml(config.cromwellUrl)}</span>`;
+      }
+      if (config.wdlFile) {
+        headerHtml += `<span style="color:#666">WDL: ${escHtml(config.wdlFile)}</span>`;
+      }
+      header.innerHTML = headerHtml;
 
       CromwellWorkflowVisualizer.visualize({
         container: document.getElementById('graph-container'),
