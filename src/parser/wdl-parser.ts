@@ -4,11 +4,6 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import * as path from 'path';
 
-const execAsync = promisify(exec);
-
-// Path to Python parser script
-const PARSER_SCRIPT = path.join(__dirname, '../../scripts/wdl_parser.py');
-
 // Python executable with miniwdl installed
 const PYTHON_PATH = 'python3';
 const PYTHONPATH = '/home/maule2/.local/lib/python3.10/site-packages';
@@ -69,6 +64,8 @@ export class WdlParser {
    * @returns Parsed WDL document structure
    */
   static async parseFile(wdlPath: string, baseDir?: string): Promise<ParseResult> {
+    const execAsync = promisify(exec);
+    const PARSER_SCRIPT = path.join(__dirname, '../../scripts/wdl_parser.py');
     const absolutePath = path.resolve(wdlPath);
     const absoluteBaseDir = baseDir ? path.resolve(baseDir) : path.dirname(absolutePath);
     
@@ -112,6 +109,7 @@ export class WdlParser {
    * Note: This will block the event loop
    */
   static parseFileSync(wdlPath: string, baseDir?: string): ParseResult {
+    const PARSER_SCRIPT = path.join(__dirname, '../../scripts/wdl_parser.py');
     const absolutePath = path.resolve(wdlPath);
     const absoluteBaseDir = baseDir ? path.resolve(baseDir) : path.dirname(absolutePath);
     

@@ -2,7 +2,7 @@
 
 import { Visualization } from './visualization/visualization';
 import { GraphMerger } from './core/graph-merger';
-import { WdlParser } from './parser/wdl-parser';
+import { WdlParser, ParseResult } from './parser/wdl-parser';
 import { CallGraphBuilder } from './parser/call-graph-builder';
 import { CromwellClient } from './api/cromwell-client';
 import { PollManager } from './api/poll-manager';
@@ -88,9 +88,9 @@ export function visualize(options: VisualizeOptions): Visualizer {
   let wdlGraph: CallGraph | null = null;
   let metadata: CromwellMetadata | null = null;
   
-  // Initialize Cromwell client
-  if (cromwellUrl && workflowId) {
-    cromwellClient = new CromwellClient(cromwellUrl);
+  // Initialize Cromwell client — empty string is valid (means relative URLs through the proxy)
+  if (workflowId) {
+    cromwellClient = new CromwellClient(cromwellUrl ?? '');
   }
   
   // Load WDL and render initial graph
@@ -98,13 +98,26 @@ export function visualize(options: VisualizeOptions): Visualizer {
     try {
       // Parse WDL if provided
       if (wdlFile) {
-        const parseResult = await WdlParser.parseFile(wdlFile, wdlBaseUrl);
+        let parseResult: ParseResult;
+        if (typeof window !== 'undefined') {
+          // Browser: delegate to dev server's /wdl/parse endpoint (Python can't run in browser)
+          const params = new URLSearchParams({ file: wdlFile });
+          if (wdlBaseUrl) params.set('baseDir', wdlBaseUrl);
+          const resp = await fetch(`/wdl/parse?${params.toString()}`);
+          if (!resp.ok) {
+            const body = await resp.json().catch(() => ({ message: resp.statusText }));
+            throw new Error(`WDL parse failed: ${body.message ?? body.error ?? resp.statusText}`);
+          }
+          parseResult = await resp.json() as ParseResult;
+        } else {
+          parseResult = await WdlParser.parseFile(wdlFile, wdlBaseUrl);
+        }
         wdlGraph = CallGraphBuilder.build(parseResult);
       }
       
       // Fetch metadata if Cromwell client is available
       if (cromwellClient && workflowId) {
-        metadata = await cromwellClient.getMetadata(workflowId, { expandSubWorkflows: true });
+        metadata = await cromwellClient.fetchMetadataTree(workflowId);
       }
       
       // Merge and render
@@ -167,7 +180,7 @@ export function visualize(options: VisualizeOptions): Visualizer {
     if (!cromwellClient || !workflowId) return;
     
     try {
-      metadata = await cromwellClient.getMetadata(workflowId, { expandSubWorkflows: true });
+      metadata = await cromwellClient.fetchMetadataTree(workflowId);
       if (wdlGraph) {
         const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
         viz.render(graph);
