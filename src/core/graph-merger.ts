@@ -57,19 +57,25 @@ export class GraphMerger {
   }
   
   /**
-   * Build a map of call FQN to execution attempts
+   * Build a flat map of call FQN → attempts by recursing into subWorkflowMetadata.
+   * Sub-workflow calls are populated by CromwellClient.fetchMetadataTree; this
+   * method just flattens the resulting tree so GraphMerger can match any depth.
    */
   private static buildCallMetadataMap(
-    metadata: CromwellMetadata
+    metadata: CromwellMetadata,
+    map: Map<string, CallAttempt[]> = new Map()
   ): Map<string, CallAttempt[]> {
-    const map = new Map<string, CallAttempt[]>();
-    
     if (!metadata.calls) return map;
-    
+
     for (const [callName, attempts] of Object.entries(metadata.calls)) {
       map.set(callName, attempts);
+      for (const attempt of attempts) {
+        if (attempt.subWorkflowMetadata) {
+          this.buildCallMetadataMap(attempt.subWorkflowMetadata, map);
+        }
+      }
     }
-    
+
     return map;
   }
   

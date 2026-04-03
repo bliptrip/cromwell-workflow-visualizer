@@ -1,7 +1,8 @@
 import {
   WorkflowStatus,
   CromwellMetadata,
-  WorkflowQueryResult
+  WorkflowQueryResult,
+  ExecutionStatus
 } from '../types/cromwell';
 import {
   CromwellError,
@@ -43,6 +44,53 @@ export class CromwellClient {
     
     return this.fetchWithRetry<CromwellMetadata>(url, workflowId);
   }
+
+  /**
+   * Fetch metadata recursively by fetching each sub-workflow individually
+   * rather than using expandSubWorkflows=true (which times out on large workflows).
+   *
+   * Completed sub-workflows are stored in `cache` and never re-fetched,
+   * so repeated poll cycles only fetch what is still running.
+   *
+   * Scattered sub-workflows (shardIndex >= 0) are intentionally skipped —
+   * their aggregate status from the parent call is sufficient for rendering,
+   * and fetching hundreds of shards individually would overwhelm Cromwell.
+   */
+  async fetchMetadataTree(
+    workflowId: string,
+    cache: Map<string, CromwellMetadata> = new Map()
+  ): Promise<CromwellMetadata> {
+    const metadata = await this.getMetadata(workflowId, { expandSubWorkflows: false });
+
+    const results = await Promise.allSettled(
+      Object.values(metadata.calls ?? {}).flatMap(attempts =>
+        attempts
+          .filter(a => a.subWorkflowId != null && a.shardIndex < 0)
+          .map(async attempt => {
+            const subId = attempt.subWorkflowId!;
+            if (cache.has(subId)) {
+              attempt.subWorkflowMetadata = cache.get(subId);
+              return;
+            }
+            const subMeta = await this.fetchMetadataTree(subId, cache);
+            attempt.subWorkflowMetadata = subMeta;
+            if (CromwellClient.TERMINAL_STATUSES.has(attempt.executionStatus)) {
+              cache.set(subId, subMeta);
+            }
+          })
+      )
+    );
+
+    results
+      .filter(r => r.status === 'rejected')
+      .forEach(r => console.warn('[fetchMetadataTree] sub-workflow fetch failed:', (r as PromiseRejectedResult).reason));
+
+    return metadata;
+  }
+
+  private static readonly TERMINAL_STATUSES = new Set<ExecutionStatus>([
+    'Done', 'Failed', 'Aborted'
+  ]);
 
   async query(filters?: Record<string, string>): Promise<WorkflowQueryResult> {
     const params = new URLSearchParams();
