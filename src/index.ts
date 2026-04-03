@@ -1,0 +1,207 @@
+// Main entry point - visualize function
+
+import { Visualization } from './visualization/visualization';
+import { GraphMerger } from './core/graph-merger';
+import { WdlParser } from './parser/wdl-parser';
+import { CallGraphBuilder } from './parser/call-graph-builder';
+import { CromwellClient } from './api/cromwell-client';
+import { PollManager } from './api/poll-manager';
+import { VisualizationOptions, RenderGraph } from './types';
+import { CallGraph, CromwellMetadata } from './types';
+
+export { Visualization } from './visualization/visualization';
+export { GraphMerger } from './core/graph-merger';
+export { WdlParser } from './parser/wdl-parser';
+export { CallGraphBuilder } from './parser/call-graph-builder';
+export { CromwellClient } from './api/cromwell-client';
+export { PollManager } from './api/poll-manager';
+
+export interface VisualizeOptions extends VisualizationOptions {
+  wdlFile?: string;
+  wdlBaseUrl?: string;
+  pollInterval?: number;
+  autoPoll?: boolean;
+  showUnexecuted?: boolean;
+  collapsedScatter?: boolean;
+}
+
+export interface Visualizer {
+  render: (graph: RenderGraph) => void;
+  update: (graph: RenderGraph) => void;
+  filterByStates: (states: string[]) => void;
+  clearFilters: () => void;
+  focusNode: (nodeId: string) => void;
+  resetZoom: () => void;
+  expandScatter: (nodeId: string) => void;
+  collapseScatter: (nodeId: string) => void;
+  getNodes: () => import('./types/graph').GraphNode[];
+  getNode: (nodeId: string) => import('./types/graph').GraphNode | undefined;
+  resize: () => void;
+  destroy: () => void;
+  startPolling: (interval?: number) => void;
+  stopPolling: () => void;
+  refresh: () => Promise<void>;
+}
+
+/**
+ * Create and initialize a workflow visualization
+ * 
+ * @example
+ * ```typescript
+ * import { visualize } from 'cromwell-workflow-visualizer';
+ * 
+ * const viz = visualize({
+ *   container: document.getElementById('graph'),
+ *   cromwellUrl: 'http://localhost:8000',
+ *   workflowId: 'workflow-uuid',
+ *   wdlFile: '/wdl/EmpiricalFullPipeline.wdl'
+ * });
+ * ```
+ */
+export function visualize(options: VisualizeOptions): Visualizer {
+  const {
+    container,
+    cromwellUrl,
+    workflowId,
+    wdlFile,
+    wdlBaseUrl,
+    pollInterval = 5000,
+    autoPoll = false,
+    showUnexecuted = false,
+    collapsedScatter = true,
+    ...restOptions
+  } = options;
+  
+  // Create visualization instance
+  const viz = new Visualization({
+    container,
+    cromwellUrl,
+    workflowId,
+    ...restOptions
+  });
+  
+  // Clients
+  let cromwellClient: CromwellClient | null = null;
+  let pollManager: PollManager | null = null;
+  
+  // State
+  let wdlGraph: CallGraph | null = null;
+  let metadata: CromwellMetadata | null = null;
+  
+  // Initialize Cromwell client
+  if (cromwellUrl && workflowId) {
+    cromwellClient = new CromwellClient(cromwellUrl);
+  }
+  
+  // Load WDL and render initial graph
+  async function initialize(): Promise<void> {
+    try {
+      // Parse WDL if provided
+      if (wdlFile) {
+        const parseResult = await WdlParser.parseFile(wdlFile, wdlBaseUrl);
+        wdlGraph = CallGraphBuilder.build(parseResult);
+      }
+      
+      // Fetch metadata if Cromwell client is available
+      if (cromwellClient && workflowId) {
+        metadata = await cromwellClient.getMetadata(workflowId, { expandSubWorkflows: true });
+      }
+      
+      // Merge and render
+      if (wdlGraph && metadata) {
+        const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
+        viz.render(graph);
+      } else if (metadata) {
+        // Render from metadata only (no WDL)
+        // This would need different handling
+        console.warn('Rendering from metadata only is not yet implemented');
+      }
+      
+      // Start polling if auto-poll is enabled
+      if (autoPoll && cromwellClient && workflowId) {
+        startPolling(pollInterval);
+      }
+    } catch (error) {
+      console.error('Failed to initialize visualization:', error);
+      if (restOptions.onError) {
+        restOptions.onError(error as Error);
+      }
+    }
+  }
+  
+  // Poll manager wrapper
+  function startPolling(interval?: number): void {
+    if (!cromwellClient || !workflowId || pollManager) return;
+    
+    pollManager = new PollManager(cromwellClient);
+    pollManager.start(
+      workflowId,
+      { interval: interval ?? pollInterval },
+      async (newMetadata) => {
+        metadata = newMetadata;
+        if (wdlGraph) {
+          const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
+          viz.update(graph);
+        }
+        if (restOptions.onStateChange) {
+          restOptions.onStateChange({ status: metadata.status });
+        }
+      },
+      (error) => {
+        console.error('Polling error:', error);
+        if (restOptions.onError) {
+          restOptions.onError(error);
+        }
+      }
+    );
+  }
+  
+  function stopPolling(): void {
+    if (pollManager) {
+      pollManager.stop();
+      pollManager = null;
+    }
+  }
+  
+  async function refresh(): Promise<void> {
+    if (!cromwellClient || !workflowId) return;
+    
+    try {
+      metadata = await cromwellClient.getMetadata(workflowId, { expandSubWorkflows: true });
+      if (wdlGraph) {
+        const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
+        viz.render(graph);
+      }
+    } catch (error) {
+      console.error('Failed to refresh:', error);
+      if (restOptions.onError) {
+        restOptions.onError(error as Error);
+      }
+    }
+  }
+  
+  // Initialize immediately
+  initialize().catch(console.error);
+  
+  // Return visualizer interface
+  return {
+    render: viz.render.bind(viz),
+    update: viz.update.bind(viz),
+    filterByStates: viz.filterByStates.bind(viz),
+    clearFilters: viz.clearFilters.bind(viz),
+    focusNode: viz.focusNode.bind(viz),
+    resetZoom: viz.resetZoom.bind(viz),
+    expandScatter: viz.expandScatter.bind(viz),
+    collapseScatter: viz.collapseScatter.bind(viz),
+    getNodes: viz.getNodes.bind(viz),
+    getNode: viz.getNode.bind(viz),
+    resize: viz.resize.bind(viz),
+    destroy: () => {
+      stopPolling();
+      viz.destroy();
+    },
+    startPolling,
+    stopPolling,
+    refresh
+  };
+}

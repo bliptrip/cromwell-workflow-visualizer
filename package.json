@@ -1,0 +1,54 @@
+{
+  "name": "cromwell-workflow-visualizer",
+  "version": "1.0.0",
+  "description": "Interactive D3.js visualization for Cromwell workflow execution with 3D effects for failed tasks",
+  "main": "dist/cromwell-visualizer.umd.js",
+  "module": "dist/cromwell-visualizer.esm.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "static"
+  ],
+  "scripts": {
+    "build": "rollup -c",
+    "dev": "ts-node src/server/dev-server.ts",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts"
+  },
+  "keywords": [
+    "cromwell",
+    "wdl",
+    "workflow",
+    "visualization",
+    "d3",
+    "bioinformatics"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@types/cors": "^2.8.19",
+    "cors": "^2.8.6",
+    "d3": "^7.8.5",
+    "ts-node": "^10.9.2"
+  },
+  "devDependencies": {
+    "@rollup/plugin-commonjs": "^25.0.0",
+    "@rollup/plugin-node-resolve": "^15.2.0",
+    "@rollup/plugin-typescript": "^11.1.0",
+    "@types/d3": "^7.4.3",
+    "@types/express": "^4.17.21",
+    "@types/jest": "^29.5.0",
+    "@types/node": "^20.0.0",
+    "express": "^4.18.2",
+    "jest": "^29.7.0",
+    "rollup": "^4.9.0",
+    "ts-jest": "^29.1.0",
+    "tslib": "^2.6.0",
+    "typescript": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
