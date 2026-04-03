@@ -12,7 +12,10 @@ export default [
         name: 'CromwellWorkflowVisualizer',
         sourcemap: true,
         globals: {
-          'd3': 'd3'
+          'd3': 'd3',
+          'child_process': 'child_process',
+          'util': 'util',
+          'path': 'path'
         }
       },
       {
@@ -22,14 +25,18 @@ export default [
       }
     ],
     plugins: [
-      resolve({
-        browser: true
-      }),
+      resolve(),
       commonjs(),
       typescript({
         tsconfig: './tsconfig.json'
       })
     ],
-    external: ['d3']
+    external: ['d3', 'child_process', 'util', 'path'],
+    onwarn(warning, warn) {
+      // WdlParser intentionally uses Node.js built-ins (child_process, etc.) for server-side
+      // Python invocation; they are marked external and won't be bundled.
+      if (warning.code === 'MISSING_NODE_BUILTINS') return;
+      warn(warning);
+    }
   }
 ];

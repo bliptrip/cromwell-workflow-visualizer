@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "build": "rollup -c",
-    "dev": "ts-node src/server/dev-server.ts",
+    "dev": "ts-node --project tsconfig.server.json src/server/dev-server.ts",
     "test": "jest",
     "test:watch": "jest --watch",
     "typecheck": "tsc --noEmit",
@@ -25,7 +25,7 @@
     "d3",
     "bioinformatics"
   ],
-  "author": "",
+  "author": "Andrew Maule via GLM-5",
   "license": "MIT",
   "dependencies": {
     "@types/cors": "^2.8.19",
