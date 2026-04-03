@@ -1,4 +1,14 @@
----description: Implement Cromwell API Client for workflow visualizermode: subagentmodel: ollama/glm-4.7-flashtemperature: 0.1permission:  write: allow  edit: allow  bash: ask  webfetch: deny---
+---
+description: Implement Cromwell API Client for workflow visualizer
+mode: subagent
+model: ollama/glm-4.7-flash
+temperature: 0.1
+permission:
+  write: allow
+  edit: allow
+  bash: ask
+  webfetch: deny
+---
 
 # Task: Implement Cromwell API Client
 

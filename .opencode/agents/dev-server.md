@@ -1,4 +1,14 @@
----description: Implement Express development server for workflow visualizermode: subagentmodel: ollama/glm-4.7-flashtemperature: 0.1permission:  write: allow  edit: allow  bash: ask  webfetch: deny---
+---
+description: Implement Express development server for workflow visualizer
+mode: subagent
+model: ollama/glm-4.7-flash
+temperature: 0.1
+permission:
+  write: allow
+  edit: allow
+  bash: ask
+  webfetch: deny
+---
 
 # Task: Implement Development Server
 
