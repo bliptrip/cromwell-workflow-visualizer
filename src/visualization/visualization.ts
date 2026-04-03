@@ -116,17 +116,23 @@ export class Visualization {
   /**
    * Render a graph
    */
-  render(graph: RenderGraph): void {
+  render(graph: RenderGraph, existingPositions?: Map<string, { x: number; y: number }>): void {
     this.currentGraph = graph;
-    
+
     // Filter nodes if needed
     let nodes = [...graph.nodes];
     if (!this.options.showUnexecuted) {
       nodes = nodes.filter(n => n.state !== 'Unknown');
     }
-    
-    const edges = [...graph.edges];
-    
+
+    // Drop edges whose endpoints were filtered out
+    const nodeIds = new Set(nodes.map(n => n.id));
+    const edges = graph.edges.filter(e => {
+      const src = typeof e.source === 'string' ? e.source : (e.source as any).id;
+      const tgt = typeof e.target === 'string' ? e.target : (e.target as any).id;
+      return nodeIds.has(src) && nodeIds.has(tgt);
+    });
+
     // Initialize force layout
     const params: Partial<ForceLayoutParams> = {
       width: this.container.clientWidth,
@@ -138,37 +144,43 @@ export class Visualization {
         'scatter-group': 25
       }
     };
-    
+
     this.forceLayout.initialize(
       { ...graph, nodes: nodes as D3Node[], edges: edges as any },
-      params
+      params,
+      existingPositions
     );
-    
+
     // Set up tick callback
     this.forceLayout.onTick(() => {
       const d3Nodes = this.forceLayout.getNodes();
       const d3Edges = this.forceLayout.getEdges();
-      
+
       this.edgeRenderer.updatePositions(d3Edges);
       this.nodeRenderer.updatePositions(d3Nodes);
     });
-    
+
     // Initial render
     const dragBehavior = this.forceLayout.createDragBehavior();
     this.nodeRenderer.render(this.forceLayout.getNodes(), dragBehavior);
     this.edgeRenderer.render(this.forceLayout.getEdges());
-    
-    // Start simulation
-    this.forceLayout.start();
+
+    // Start simulation — low alpha when positions are restored so existing nodes barely move
+    if (existingPositions && existingPositions.size > 0) {
+      this.forceLayout.startWith(0.1);
+    } else {
+      this.forceLayout.start();
+    }
   }
-  
+
   /**
-   * Update graph with new data
+   * Update graph with new data, preserving current node positions
    */
   update(graph: RenderGraph): void {
     this.currentGraph = graph;
+    const positions = this.forceLayout.getNodePositions();
     this.forceLayout.stop();
-    this.render(graph);
+    this.render(graph, positions);
   }
   
   /**

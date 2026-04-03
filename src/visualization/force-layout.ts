@@ -25,18 +25,25 @@ export class ForceLayout {
   /**
    * Initialize the force simulation with graph data
    */
-  initialize(graph: RenderGraph, params?: Partial<ForceLayoutParams>): void {
-    // Convert graph nodes to D3 nodes
-    this.nodes = graph.nodes.map((node: any) => ({
-      ...node,
-      index: undefined,
-      x: undefined,
-      y: undefined,
-      vx: undefined,
-      vy: undefined,
-      fx: undefined,
-      fy: undefined
-    }));
+  initialize(
+    graph: RenderGraph,
+    params?: Partial<ForceLayoutParams>,
+    existingPositions?: Map<string, { x: number; y: number }>
+  ): void {
+    // Convert graph nodes to D3 nodes, restoring positions for nodes that already exist
+    this.nodes = graph.nodes.map((node: any) => {
+      const pos = existingPositions?.get(node.id);
+      return {
+        ...node,
+        index: undefined,
+        x: pos?.x,
+        y: pos?.y,
+        vx: 0,
+        vy: 0,
+        fx: undefined,
+        fy: undefined
+      };
+    });
     
     // Convert graph edges to D3 edges
     this.edges = graph.edges.map((edge: any) => ({
@@ -90,6 +97,16 @@ export class ForceLayout {
   start(): void {
     if (this.simulation) {
       this.simulation.alpha(1).restart();
+    }
+  }
+
+  /**
+   * Restart with a specific alpha (use low value like 0.1 to gently settle new nodes
+   * without disturbing existing ones)
+   */
+  startWith(alpha: number): void {
+    if (this.simulation) {
+      this.simulation.alpha(alpha).restart();
     }
   }
   
