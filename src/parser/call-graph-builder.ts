@@ -68,6 +68,33 @@ export class CallGraphBuilder {
       }
     }
     
+    // Link imported sub-workflow nodes to their call sites.
+    // After processCalls, a call like `call preprocessing.PreprocessingReads` produces a
+    // leaf node `EmpiricalFullPipeline.PreprocessingReads` (type task, no children).
+    // processImportedWorkflow produces a separate root node `preprocessing.PreprocessingReads`
+    // (parent null) with the actual task children.
+    // Here we merge: the call node adopts the imported node's children and is promoted to
+    // subworkflow, and the redundant imported root node is removed.
+    if (parseResult.workflows && parseResult.workflows.length > 0) {
+      const workflow = parseResult.workflows[0];
+      for (const call of workflow.calls) {
+        if (!call.task || !call.task.includes('.')) continue; // local task, not a sub-workflow import
+        const callNodeId = `${workflow.name}.${call.name}`;
+        const callNode = nodes.find(n => n.id === callNodeId);
+        const importedIdx = nodes.findIndex(n => n.id === call.task && !n.parent);
+        if (callNode && importedIdx >= 0) {
+          const importedNode = nodes[importedIdx];
+          callNode.type = 'subworkflow';
+          for (const childId of importedNode.children) {
+            const child = nodes.find(n => n.id === childId);
+            if (child) child.parent = callNodeId;
+            if (!callNode.children.includes(childId)) callNode.children.push(childId);
+          }
+          nodes.splice(importedIdx, 1);
+        }
+      }
+    }
+
     return {
       nodes,
       imports,

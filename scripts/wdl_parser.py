@@ -106,7 +106,7 @@ def extract_calls(body) -> list:
         if isinstance(element, WDL.Tree.Call):
             call_data = {
                 'name': element.name,
-                'task': element.callee.name if hasattr(element, 'callee') and element.callee else element.name,
+                'task': '.'.join(element.callee_id) if hasattr(element, 'callee_id') and element.callee_id else (element.callee.name if hasattr(element, 'callee') and element.callee else element.name),
                 'alias': element.name,
                 'inputs': {},
                 'after': [],
