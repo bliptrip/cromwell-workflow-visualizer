@@ -18,7 +18,8 @@
       font-size: 12px;
       line-height: 1.6;
       max-width: 360px;
-      pointer-events: none;
+      pointer-events: auto;
+      user-select: text;
       z-index: 9999;
       box-shadow: 0 4px 16px rgba(0,0,0,0.4);
     }
@@ -69,23 +70,45 @@
   <script>
     (async function () {
       const tooltip = document.getElementById('node-tooltip');
+      let hideTimer = null;
 
-      // Move tooltip near cursor
+      // While the tooltip is visible and the cursor is outside it, keep it
+      // anchored near wherever it was last positioned (don't chase the cursor).
+      // This lets the user move from the node into the tooltip without it jumping.
       document.addEventListener('mousemove', (e) => {
-        if (tooltip.style.display === 'block') {
+        if (tooltip.style.display === 'block' && !tooltipHovered()) {
           const pad = 14;
           let x = e.clientX + pad;
           let y = e.clientY + pad;
-          // Keep inside viewport
           const rect = tooltip.getBoundingClientRect();
-          if (x + rect.width > window.innerWidth)  x = e.clientX - rect.width - pad;
+          if (x + rect.width  > window.innerWidth)  x = e.clientX - rect.width  - pad;
           if (y + rect.height > window.innerHeight) y = e.clientY - rect.height - pad;
           tooltip.style.left = x + 'px';
           tooltip.style.top  = y + 'px';
         }
       });
 
+      // Keep the tooltip open while the cursor is inside it
+      tooltip.addEventListener('mouseenter', () => {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      });
+      tooltip.addEventListener('mouseleave', () => scheduleHide());
+
+      function tooltipHovered() {
+        return tooltip.matches(':hover');
+      }
+
+      function scheduleHide() {
+        clearTimeout(hideTimer);
+        // 200 ms grace period — enough time to move the cursor from node to tooltip
+        hideTimer = setTimeout(() => { tooltip.style.display = 'none'; }, 200);
+      }
+
       function showTooltip(node) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+
         const stateClass = 'tt-state-' + (node.state || 'Unknown').replace(/\s+/g, '');
 
         let html = `<div class="tt-name">${escHtml(node.name)}</div>`;
@@ -94,8 +117,7 @@
         html += row('State', `<span class="${stateClass}">${node.state || 'Unknown'}</span>`);
 
         if (node.start) {
-          const started = new Date(node.start).toLocaleString();
-          html += row('Started', started);
+          html += row('Started', new Date(node.start).toLocaleString());
         }
         if (node.duration != null) {
           html += row('Duration', formatDuration(node.duration));
@@ -120,7 +142,7 @@
       }
 
       function hideTooltip() {
-        tooltip.style.display = 'none';
+        scheduleHide();
       }
 
       function row(label, value) {
