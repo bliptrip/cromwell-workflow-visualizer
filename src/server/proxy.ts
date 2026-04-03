@@ -11,18 +11,16 @@ export function createProxyMiddleware(options: ProxyOptions) {
   const isHttps = targetUrl.protocol === 'https:';
   const httpModule = isHttps ? https : http;
 
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    if (!req.path.startsWith('/api/')) {
-      return next();
-    }
-
-    const apiPath = req.path.substring(4);
-    const targetPath = `/api/workflows/v1${apiPath}`;
+  return async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+    // When mounted at app.use('/api', ...), Express strips '/api' from req.path.
+    // Reconstruct the full Cromwell path by prepending '/api'.
+    const targetPath = `/api${req.path}`;
+    const queryString = req.url.includes('?') ? req.url.substring(req.url.indexOf('?')) : '';
 
     const proxyRequestOptions: http.RequestOptions = {
       hostname: targetUrl.hostname,
-      port: targetUrl.port || (isHttps ? 443 :80),
-      path: targetPath + (req.url.includes('?') ? req.url.substring(req.url.indexOf('?')) : ''),
+      port: targetUrl.port || (isHttps ? 443 : 80),
+      path: targetPath + queryString,
       method: req.method,
       headers: {
         ...req.headers,
