@@ -28,10 +28,10 @@ export interface CromwellMetadata {
   status: WorkflowState;
   start?: string;
   end?: string;
-  submission: string;
+  submission?: string;
   calls: Record<string, CallAttempt[]>;
-  inputs: Record<string, unknown>;
-  outputs: Record<string, unknown>;
+  inputs?: Record<string, unknown>;
+  outputs?: Record<string, unknown>;
   workflowRoot?: string;
   actualWorkflowLanguage?: string;
   actualWorkflowLanguageVersion?: string;
@@ -45,10 +45,11 @@ export interface CromwellMetadata {
 export interface CallAttempt {
   executionStatus: ExecutionStatus;
   shardIndex: number;
+  attempt?: number;
   start?: string;
   end?: string;
   returnCode?: number;
-  inputs: Record<string, unknown>;
+  inputs?: Record<string, unknown>;
   outputs?: Record<string, unknown>;
   backend?: string;
   backendStatus?: string;

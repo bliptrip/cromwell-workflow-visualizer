@@ -117,17 +117,21 @@ export function visualize(options: VisualizeOptions): Visualizer {
       
       // Fetch metadata if Cromwell client is available
       if (cromwellClient && workflowId) {
-        metadata = await cromwellClient.fetchMetadataTree(workflowId);
+        metadata = await cromwellClient.getMetadata(workflowId, { expandSubWorkflows: true });
       }
       
-      // Merge and render
-      if (wdlGraph && metadata) {
-        const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
+      // Render: metadata-based graph is authoritative when available (full
+      // inline tree from expandSubWorkflows=true covers all nesting depths).
+      // Fall back to WDL-only static rendering if no metadata yet.
+      if (metadata) {
+        const graph = GraphMerger.buildFromMetadata(metadata, { collapsedScatter });
         viz.render(graph);
-      } else if (metadata) {
-        // Render from metadata only (no WDL)
-        // This would need different handling
-        console.warn('Rendering from metadata only is not yet implemented');
+      } else if (wdlGraph) {
+        const emptyMeta: import('./types/cromwell').CromwellMetadata = {
+          workflowName: wdlGraph.rootWorkflow, id: '', status: 'Submitted', calls: {}
+        };
+        const graph = GraphMerger.merge(wdlGraph, emptyMeta, { collapsedScatter });
+        viz.render(graph);
       }
       
       // Start polling if auto-poll is enabled
@@ -152,8 +156,8 @@ export function visualize(options: VisualizeOptions): Visualizer {
       { interval: interval ?? pollInterval },
       async (newMetadata) => {
         metadata = newMetadata;
-        if (wdlGraph) {
-          const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
+        {
+          const graph = GraphMerger.buildFromMetadata(metadata, { collapsedScatter });
           viz.update(graph);
         }
         if (restOptions.onStateChange) {
@@ -180,9 +184,9 @@ export function visualize(options: VisualizeOptions): Visualizer {
     if (!cromwellClient || !workflowId) return;
     
     try {
-      metadata = await cromwellClient.fetchMetadataTree(workflowId);
-      if (wdlGraph) {
-        const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
+      metadata = await cromwellClient.getMetadata(workflowId, { expandSubWorkflows: true });
+      if (metadata) {
+        const graph = GraphMerger.buildFromMetadata(metadata, { collapsedScatter });
         viz.render(graph);
       }
     } catch (error) {

@@ -178,8 +178,11 @@ export class NodeRenderer {
       .text(node.name)
       .style('font-size', '12px')
       .style('fill', 'white');
-    
+
     this.renderStateBadge(container, node, style);
+    if (node.scatter) {
+      this.renderScatterProgress(container, node, style, height / 2 + 8);
+    }
     this.apply3DStyle(container, style);
   }
   
@@ -227,14 +230,15 @@ export class NodeRenderer {
     container: any,
     node: D3Node,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _style: StyleConfig
+    _style: StyleConfig,
+    yOffset?: number
   ): void {
     if (!node.scatter || !node.scatter.progress) return;
-    
+
     const progress = node.scatter.progress;
     const barWidth = 40;
     const barHeight = 6;
-    const barY = (node.radius ?? 20) + 8;
+    const barY = yOffset ?? (node.radius ?? 20) + 8;
     
     const progressGroup = container.append('g')
       .attr('class', 'scatter-progress')

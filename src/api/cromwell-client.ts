@@ -2,7 +2,6 @@ import {
   WorkflowStatus,
   CromwellMetadata,
   WorkflowQueryResult,
-  ExecutionStatus
 } from '../types/cromwell';
 import {
   CromwellError,
@@ -38,80 +37,16 @@ export class CromwellClient {
     if (options?.expandSubWorkflows !== false) {
       params.append('expandSubWorkflows', 'true');
     }
-    
-    const queryString = params.toString();
-    const url = `${this.baseUrl}/api/workflows/v1/${workflowId}/metadata${queryString ? '?' + queryString : ''}`;
-    
+    for (const key of [
+      'input', 'output', 'executionEvents', 'callCaching',
+      'rootWorkflowId', 'stdout', 'stderr', 'callRoot', 'workflowRoot',
+      'runtimeAttributes', 'compressedDockerSize', 'commandLine', 'dockerImageUsed',
+    ]) {
+      params.append('excludeKey', key);
+    }
+    const url = `${this.baseUrl}/api/workflows/v1/${workflowId}/metadata?${params}`;
     return this.fetchWithRetry<CromwellMetadata>(url, workflowId);
   }
-
-  /**
-   * Fetch metadata recursively, fetching each sub-workflow individually to avoid
-   * the timeout / "HTTP unsupported" failures caused by expandSubWorkflows=true
-   * at the root level (which inlines the entire tree in one huge response).
-   *
-   * Strategy:
-   * - Non-leaf workflows (those whose calls include further sub-workflow UUIDs)
-   *   are fetched with expandSubWorkflows=false and recursed into.
-   * - Leaf workflows (those whose calls are all tasks with no nested sub-workflows)
-   *   are fetched a second time with expandSubWorkflows=true so Cromwell inlines
-   *   full task detail (shards, conditional branches, etc.).  Once a workflow ID
-   *   is confirmed as a leaf it is recorded in `leafCache` so future poll cycles
-   *   skip the probe request and go straight to the expanded fetch.
-   * - Completed sub-workflows (Done/Failed/Aborted) are stored in `completedCache`
-   *   and never re-fetched across poll cycles.
-   * - Scattered sub-workflows (shardIndex >= 0) are skipped at every level —
-   *   their aggregate status in the parent call is sufficient for rendering, and
-   *   fetching hundreds of shards individually would overwhelm Cromwell.
-   */
-  async fetchMetadataTree(
-    workflowId: string,
-    completedCache: Map<string, CromwellMetadata> = new Map(),
-    leafCache: Set<string> = new Set()
-  ): Promise<CromwellMetadata> {
-    // Leaf already confirmed on a prior cycle — fetch expanded directly.
-    if (leafCache.has(workflowId)) {
-      return this.getMetadata(workflowId, { expandSubWorkflows: true });
-    }
-
-    const metadata = await this.getMetadata(workflowId, { expandSubWorkflows: false });
-
-    const subAttempts = Object.values(metadata.calls ?? {}).flatMap(attempts =>
-      attempts.filter(a => a.subWorkflowId != null && a.shardIndex < 0)
-    );
-
-    if (subAttempts.length === 0) {
-      // Leaf: no nested sub-workflows.  Re-fetch with expansion for full task detail.
-      leafCache.add(workflowId);
-      return this.getMetadata(workflowId, { expandSubWorkflows: true });
-    }
-
-    // Non-leaf: recurse into each non-scattered sub-workflow.
-    const results = await Promise.allSettled(
-      subAttempts.map(async attempt => {
-        const subId = attempt.subWorkflowId!;
-        if (completedCache.has(subId)) {
-          attempt.subWorkflowMetadata = completedCache.get(subId);
-          return;
-        }
-        const subMeta = await this.fetchMetadataTree(subId, completedCache, leafCache);
-        attempt.subWorkflowMetadata = subMeta;
-        if (CromwellClient.TERMINAL_STATUSES.has(attempt.executionStatus)) {
-          completedCache.set(subId, subMeta);
-        }
-      })
-    );
-
-    results
-      .filter(r => r.status === 'rejected')
-      .forEach(r => console.warn('[fetchMetadataTree] sub-workflow fetch failed:', (r as PromiseRejectedResult).reason));
-
-    return metadata;
-  }
-
-  private static readonly TERMINAL_STATUSES = new Set<ExecutionStatus>([
-    'Done', 'Failed', 'Aborted'
-  ]);
 
   async query(filters?: Record<string, string>): Promise<WorkflowQueryResult> {
     const params = new URLSearchParams();

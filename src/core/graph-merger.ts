@@ -1,7 +1,7 @@
 // Graph Merger - Merge WDL call graph with Cromwell execution metadata
 
 import { GraphNode, GraphEdge, RenderGraph, WdlGraphNode, CallGraph } from '../types/graph';
-import { CromwellMetadata, CallAttempt, ExecutionStatus } from '../types/cromwell';
+import { CromwellMetadata, CallAttempt, ExecutionStatus, WorkflowState } from '../types/cromwell';
 import { ScatterShard, ScatterProgress } from '../types/graph';
 
 export interface MergeOptions {
@@ -57,6 +57,133 @@ export class GraphMerger {
   }
   
   /**
+   * Build a complete RenderGraph directly from fully-inlined Cromwell metadata
+   * (i.e. fetched with expandSubWorkflows=true).  This is the primary rendering
+   * path: the metadata tree IS the authoritative execution graph, so no WDL
+   * call-graph is needed to determine which nodes exist or how they are nested.
+   */
+  static buildFromMetadata(
+    metadata: CromwellMetadata,
+    options: MergeOptions = {}
+  ): RenderGraph {
+    const { collapsedScatter = true } = options;
+    const nodes: GraphNode[] = [];
+    const edges: GraphEdge[] = [];
+    const rootId = metadata.workflowName;
+
+    nodes.push({
+      id: rootId,
+      name: metadata.workflowName,
+      type: 'workflow',
+      parent: null,
+      children: [],
+      state: this.workflowStateToExecStatus(metadata.status),
+      depth: 0,
+      radius: this.calculateRadius('workflow'),
+      scale: 1.0,
+      translateZ: 0,
+    });
+
+    if (metadata.calls) {
+      this.processMetadataCalls(metadata.calls, rootId, nodes, edges, collapsedScatter);
+    }
+
+    this.propagateStates(nodes);
+    this.calculateDepths(nodes, rootId);
+
+    return { nodes, edges, rootId };
+  }
+
+  private static workflowStateToExecStatus(
+    status: WorkflowState
+  ): ExecutionStatus | 'PartialFailure' | 'Unknown' {
+    switch (status) {
+      case 'Succeeded': return 'Done';
+      case 'Running':   return 'Running';
+      case 'Failed':    return 'Failed';
+      case 'Aborted':   return 'Aborted';
+      default:          return 'Unknown';
+    }
+  }
+
+  /**
+   * Recursively create GraphNodes from a Cromwell `calls` map.
+   * For scattered calls (multiple attempts), a single node is created and the
+   * shard structure is captured in node.scatter.  Child nodes are derived from
+   * the first shard that has inlined subWorkflowMetadata so the full nested
+   * structure is always represented, regardless of scatter depth.
+   */
+  private static processMetadataCalls(
+    calls: Record<string, CallAttempt[]>,
+    parentId: string,
+    nodes: GraphNode[],
+    edges: GraphEdge[],
+    collapsedScatter: boolean
+  ): void {
+    const parentNode = nodes.find(n => n.id === parentId);
+
+    for (const [callName, attempts] of Object.entries(calls)) {
+      // Guard: skip if node already created (same call can appear under multiple
+      // scatter shards; we only need one structural node per call name).
+      if (nodes.some(n => n.id === callName)) continue;
+
+      const shortName = callName.split('.').pop()!;
+      const isScattered = attempts.some(a => a.shardIndex >= 0);
+      const subWorkflowAttempt = attempts.find(a => a.subWorkflowMetadata?.calls);
+      const nodeType = subWorkflowAttempt ? 'subworkflow' : 'task';
+      const state = this.determineState(attempts);
+
+      const firstAttempt = attempts[0];
+      const node: GraphNode = {
+        id: callName,
+        name: shortName,
+        type: nodeType,
+        parent: parentId,
+        children: [],
+        state,
+        depth: 0,
+        radius: this.calculateRadius(nodeType),
+        scale: 1.0,
+        translateZ: 0,
+        start: firstAttempt?.start,
+        end: firstAttempt?.end,
+        returnCode: firstAttempt?.returnCode,
+        failures: firstAttempt?.failures?.map(f => ({
+          message: f.message,
+          causedBy: f.causedBy?.map(cf => ({ message: cf.message })) ?? [],
+        })),
+        subWorkflowId: firstAttempt?.subWorkflowId ?? firstAttempt?.subWorkflowMetadata?.id,
+      };
+
+      if (firstAttempt?.start && firstAttempt?.end) {
+        node.duration = new Date(firstAttempt.end).getTime() - new Date(firstAttempt.start).getTime();
+      }
+
+      if (isScattered) {
+        node.scatter = this.processScatter(attempts, collapsedScatter);
+      }
+
+      nodes.push(node);
+
+      if (parentNode && !parentNode.children.includes(callName)) {
+        parentNode.children.push(callName);
+      }
+      edges.push({ source: parentId, target: callName, type: 'parent-child' });
+
+      // Recurse into the first shard that has inlined sub-workflow calls.
+      if (subWorkflowAttempt?.subWorkflowMetadata?.calls) {
+        this.processMetadataCalls(
+          subWorkflowAttempt.subWorkflowMetadata.calls,
+          callName,
+          nodes,
+          edges,
+          collapsedScatter
+        );
+      }
+    }
+  }
+
+  /**
    * Build a flat map of call FQN → attempts by recursing into subWorkflowMetadata.
    * Sub-workflow calls are populated by CromwellClient.fetchMetadataTree; this
    * method just flattens the resulting tree so GraphMerger can match any depth.
@@ -68,7 +195,19 @@ export class GraphMerger {
     if (!metadata.calls) return map;
 
     for (const [callName, attempts] of Object.entries(metadata.calls)) {
-      map.set(callName, attempts);
+      // Merge with any existing entries for this call name — the same call can
+      // appear in multiple shards of a parent scatter, each with its own
+      // subWorkflowMetadata that contributes attempts for the same child tasks.
+      const existing = map.get(callName);
+      if (existing) {
+        for (const a of attempts) {
+          if (!existing.some(e => e.shardIndex === a.shardIndex && e.attempt === a.attempt)) {
+            existing.push(a);
+          }
+        }
+      } else {
+        map.set(callName, [...attempts]);
+      }
       for (const attempt of attempts) {
         if (attempt.subWorkflowMetadata) {
           this.buildCallMetadataMap(attempt.subWorkflowMetadata, map);
@@ -124,7 +263,7 @@ export class GraphMerger {
         message: f.message,
         causedBy: f.causedBy?.map(cf => ({ message: cf.message })) || []
       }));
-      node.subWorkflowId = attempt.subWorkflowId;
+      node.subWorkflowId = attempt.subWorkflowId ?? attempt.subWorkflowMetadata?.id;
       
       // Calculate duration
       if (attempt.start && attempt.end) {
