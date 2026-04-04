@@ -23,11 +23,12 @@ export interface VisualizeOptions extends VisualizationOptions {
   autoPoll?: boolean;
   showUnexecuted?: boolean;
   collapsedScatter?: boolean;
+  layout?: 'force' | 'elk';
 }
 
 export interface Visualizer {
-  render: (graph: RenderGraph) => void;
-  update: (graph: RenderGraph) => void;
+  render: (graph: RenderGraph) => Promise<void>;
+  update: (graph: RenderGraph) => Promise<void>;
   filterByStates: (states: string[]) => void;
   clearFilters: () => void;
   focusNode: (nodeId: string) => void;
@@ -69,14 +70,16 @@ export function visualize(options: VisualizeOptions): Visualizer {
     autoPoll = false,
     showUnexecuted = false,
     collapsedScatter = true,
+    layout,
     ...restOptions
   } = options;
-  
+
   // Create visualization instance
   const viz = new Visualization({
     container,
     cromwellUrl,
     workflowId,
+    layout,
     ...restOptions
   });
   

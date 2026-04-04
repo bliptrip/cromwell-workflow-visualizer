@@ -13,6 +13,7 @@ export interface WdlGraphNode {
   scatter?: boolean;             // Is this a scattered call?
   condition?: string;            // Conditional execution expression
   alias?: string;                // Call alias
+  dependencies?: string[];       // Short sibling names this call depends on (data flow)
 }
 
 // Call Graph (built from WDL)
@@ -67,6 +68,8 @@ export interface GraphNode {
   depth: number;
   x?: number;
   y?: number;
+  width?: number;                // Set by ELKLayout for container nodes (workflow/subworkflow)
+  height?: number;               // Set by ELKLayout for container nodes
   radius: number;
   scale: number;
   translateZ: number;

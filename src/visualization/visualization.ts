@@ -2,8 +2,10 @@
 
 import * as d3 from 'd3';
 import { GraphNode, RenderGraph } from '../types/graph';
-import { D3Node, ForceLayoutParams, VisualizationOptions as VisOpts } from '../types/visualization';
+import { D3Node, VisualizationOptions as VisOpts } from '../types/visualization';
+import { ILayout } from './layout';
 import { ForceLayout } from './force-layout';
+import { ELKLayout } from './elk-layout';
 import { NodeRenderer } from './node-renderer';
 import { EdgeRenderer } from './edge-renderer';
 
@@ -17,6 +19,7 @@ interface InternalOptions {
   collapsedScatter: boolean;
   pollInterval: number;
   autoPoll: boolean;
+  layout: 'force' | 'elk';
   nodeStateStyles: VisOpts['nodeStateStyles'];
   onNodeClick?: (node: GraphNode) => void;
   onNodeHover?: (node: GraphNode | null) => void;
@@ -31,7 +34,7 @@ export class Visualization {
   private edgesGroup: d3.Selection<SVGGElement, unknown, null, undefined>;
   private nodesGroup: d3.Selection<SVGGElement, unknown, null, undefined>;
   
-  private forceLayout: ForceLayout;
+  private layout: ILayout;
   private nodeRenderer: NodeRenderer;
   private edgeRenderer: EdgeRenderer;
   
@@ -54,6 +57,7 @@ export class Visualization {
       collapsedScatter: options.collapsedScatter ?? true,
       pollInterval: options.pollInterval ?? 5000,
       autoPoll: options.autoPoll ?? true,
+      layout: options.layout ?? 'force',
       nodeStateStyles: options.nodeStateStyles,
       onNodeClick: options.onNodeClick,
       onNodeHover: options.onNodeHover,
@@ -82,8 +86,8 @@ export class Visualization {
     this.nodesGroup = this.mainGroup.append('g')
       .attr('class', 'nodes-layer');
     
-    // Initialize force layout
-    this.forceLayout = new ForceLayout();
+    // Initialize layout engine based on option
+    this.layout = this.options.layout === 'elk' ? new ELKLayout() : new ForceLayout();
     
     // Initialize renderers
     this.nodeRenderer = new NodeRenderer(
@@ -116,7 +120,7 @@ export class Visualization {
   /**
    * Render a graph
    */
-  render(graph: RenderGraph, existingPositions?: Map<string, { x: number; y: number }>): void {
+  async render(graph: RenderGraph, existingPositions?: Map<string, { x: number; y: number }>): Promise<void> {
     this.currentGraph = graph;
 
     // Filter nodes if needed
@@ -133,8 +137,7 @@ export class Visualization {
       return nodeIds.has(src) && nodeIds.has(tgt);
     });
 
-    // Initialize force layout
-    const params: Partial<ForceLayoutParams> = {
+    const params: Record<string, unknown> = {
       width: this.container.clientWidth,
       height: this.container.clientHeight,
       nodeRadius: {
@@ -145,42 +148,44 @@ export class Visualization {
       }
     };
 
-    this.forceLayout.initialize(
+    // Await layout computation (ELK is async; ForceLayout resolves immediately)
+    await this.layout.initialize(
       { ...graph, nodes: nodes as D3Node[], edges: edges as any },
       params,
       existingPositions
     );
 
-    // Set up tick callback
-    this.forceLayout.onTick(() => {
-      const d3Nodes = this.forceLayout.getNodes();
-      const d3Edges = this.forceLayout.getEdges();
-
+    // Set up tick callback (called on every force tick, or once for ELK)
+    this.layout.onTick(() => {
+      const d3Nodes = this.layout.getNodes();
+      const d3Edges = this.layout.getEdges();
       this.edgeRenderer.updatePositions(d3Edges);
       this.nodeRenderer.updatePositions(d3Nodes);
     });
 
     // Initial render
-    const dragBehavior = this.forceLayout.createDragBehavior();
-    this.nodeRenderer.render(this.forceLayout.getNodes(), dragBehavior);
-    this.edgeRenderer.render(this.forceLayout.getEdges());
+    const dragBehavior = this.layout.createDragBehavior();
+    this.nodeRenderer.render(this.layout.getNodes(), dragBehavior ?? undefined);
+    this.edgeRenderer.render(this.layout.getEdges());
 
-    // Start simulation — low alpha when positions are restored so existing nodes barely move
-    if (existingPositions && existingPositions.size > 0) {
-      this.forceLayout.startWith(0.1);
-    } else {
-      this.forceLayout.start();
+    // ForceLayout needs an explicit start; ELKLayout fires onTick during initialize()
+    if (this.layout instanceof ForceLayout) {
+      if (existingPositions && existingPositions.size > 0) {
+        this.layout.startWith(0.1);
+      } else {
+        this.layout.start();
+      }
     }
   }
 
   /**
    * Update graph with new data, preserving current node positions
    */
-  update(graph: RenderGraph): void {
+  async update(graph: RenderGraph): Promise<void> {
     this.currentGraph = graph;
-    const positions = this.forceLayout.getNodePositions();
-    this.forceLayout.stop();
-    this.render(graph, positions);
+    const positions = this.layout.getNodePositions();
+    this.layout.stop();
+    await this.render(graph, positions);
   }
   
   /**
@@ -188,11 +193,11 @@ export class Visualization {
    */
   filterByStates(states: string[]): void {
     if (!this.currentGraph) return;
-    
-    const filteredNodes = this.currentGraph.nodes.filter(n => 
+
+    const filteredNodes = this.currentGraph.nodes.filter(n =>
       states.includes(n.state) || (n.scatter && states.includes('Running'))
     );
-    
+
     // Re-render with filtered nodes
     this.render({
       ...this.currentGraph,
@@ -202,7 +207,7 @@ export class Visualization {
         const targetId = typeof e.target === 'string' ? e.target : (e.target as any).id;
         return filteredNodes.some(n => n.id === sourceId || n.id === targetId);
       }) as any
-    });
+    }).catch(console.error);
   }
   
   /**
@@ -210,7 +215,7 @@ export class Visualization {
    */
   clearFilters(): void {
     if (this.currentGraph) {
-      this.render(this.currentGraph);
+      this.render(this.currentGraph).catch(console.error);
     }
   }
   
@@ -218,7 +223,7 @@ export class Visualization {
    * Focus on a specific node
    */
   focusNode(nodeId: string): void {
-    const nodes = this.forceLayout.getNodes();
+    const nodes = this.layout.getNodes();
     const node = nodes.find(n => n.id === nodeId);
     
     if (node && node.x !== undefined && node.y !== undefined) {
@@ -254,32 +259,34 @@ export class Visualization {
           .scale(1)
       );
     
-    this.forceLayout.start();
+    if (this.layout instanceof ForceLayout) {
+      this.layout.start();
+    }
   }
-  
+
   /**
    * Expand a scatter group
    */
   expandScatter(nodeId: string): void {
-    const nodes = this.forceLayout.getNodes();
+    const nodes = this.layout.getNodes();
     const node = nodes.find(n => n.id === nodeId);
-    
+
     if (node && node.scatter) {
       node.scatter.expanded = true;
-      this.nodeRenderer.render(nodes, this.forceLayout.createDragBehavior());
+      this.nodeRenderer.render(nodes, this.layout.createDragBehavior() ?? undefined);
     }
   }
-  
+
   /**
    * Collapse a scatter group
    */
   collapseScatter(nodeId: string): void {
-    const nodes = this.forceLayout.getNodes();
+    const nodes = this.layout.getNodes();
     const node = nodes.find(n => n.id === nodeId);
-    
+
     if (node && node.scatter) {
       node.scatter.expanded = false;
-      this.nodeRenderer.render(nodes, this.forceLayout.createDragBehavior());
+      this.nodeRenderer.render(nodes, this.layout.createDragBehavior() ?? undefined);
     }
   }
   
@@ -342,16 +349,16 @@ export class Visualization {
    */
   resize(): void {
     if (this.currentGraph) {
-      this.forceLayout.stop();
-      this.render(this.currentGraph);
+      this.layout.stop();
+      this.render(this.currentGraph).catch(console.error);
     }
   }
-  
+
   /**
    * Destroy visualization
    */
   destroy(): void {
-    this.forceLayout.stop();
+    this.layout.stop();
     this.svg.remove();
   }
 }

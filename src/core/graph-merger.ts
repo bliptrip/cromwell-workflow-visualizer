@@ -42,7 +42,20 @@ export class GraphMerger {
         });
       }
     }
-    
+
+    // Build dependency edges from WDL call input bindings
+    for (const wdlNode of wdlGraph.nodes) {
+      if (!wdlNode.dependencies?.length) continue;
+      // Short names are siblings — they share the same parent prefix
+      const parentPrefix = wdlNode.parent ? wdlNode.parent + '.' : '';
+      for (const depShortName of wdlNode.dependencies) {
+        const depId = parentPrefix + depShortName;
+        if (wdlGraph.nodes.some(n => n.id === depId)) {
+          edges.push({ source: depId, target: wdlNode.id, type: 'dependency' });
+        }
+      }
+    }
+
     // Propagate failure states up the call graph
     this.propagateStates(nodes);
     

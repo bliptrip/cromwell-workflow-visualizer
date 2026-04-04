@@ -37,11 +37,17 @@ export class NodeRenderer {
   render(nodes: D3Node[], dragBehavior?: any): void {
     // Remove existing nodes
     this.container.selectAll('.graph-node').remove();
-    
+
+    // Sort: containers (lower depth) first so they paint behind leaf nodes
+    const sortedNodes = [...nodes].sort((a, b) => {
+      if (a.depth !== b.depth) return a.depth - b.depth;
+      return (a.type === 'task' ? 1 : 0) - (b.type === 'task' ? 1 : 0);
+    });
+
     // Create node groups - use any to avoid D3 type complexity
     const nodeGroups: any = this.container
       .selectAll('.graph-node')
-      .data(nodes, (d: any) => d.id)
+      .data(sortedNodes, (d: any) => d.id)
       .enter()
       .append('g')
       .attr('class', 'graph-node')
@@ -105,17 +111,19 @@ export class NodeRenderer {
   }
   
   /**
-   * Render workflow node (larger, rounded rectangle)
+   * Render workflow node (larger, rounded rectangle).
+   * When node.width/height are set by ELKLayout the node renders as a translucent
+   * container box; otherwise it renders as a solid fixed-size box (ForceLayout).
    */
   private renderWorkflowNode(
     container: any,
     node: D3Node,
     style: StyleConfig
   ): void {
-    const width = 160;
-    const height = 60;
-    
-    // Background rectangle
+    const isContainer = node.width !== undefined;
+    const width = node.width ?? 160;
+    const height = node.height ?? 60;
+
     container.append('rect')
       .attr('class', 'node-background')
       .attr('width', width)
@@ -125,38 +133,40 @@ export class NodeRenderer {
       .attr('rx', 8)
       .attr('ry', 8)
       .attr('fill', style.color)
-      .attr('stroke', this.getStrokeColor(style))
-      .attr('stroke-width', this.getStrokeWidth(style))
-      .style('filter', this.getFilter(style))
+      .attr('fill-opacity', isContainer ? 0.08 : 1.0)
+      .attr('stroke', isContainer ? style.color : this.getStrokeColor(style))
+      .attr('stroke-width', isContainer ? 2 : this.getStrokeWidth(style))
+      .attr('stroke-dasharray', isContainer ? '6,3' : null)
+      .style('filter', isContainer ? 'none' : this.getFilter(style))
       .append('title').text(`${node.name}\n${node.id}\nState: ${node.state}`);
 
-    // Node name
     container.append('text')
       .attr('class', 'node-label')
       .attr('text-anchor', 'middle')
-      .attr('dy', '0.35em')
+      .attr('y', isContainer ? -height / 2 + 14 : 0)
+      .attr('dy', isContainer ? 0 : '0.35em')
       .text(node.name)
       .style('font-weight', 'bold')
-      .style('fill', 'white');
-    
-    // State badge
+      .style('font-size', isContainer ? '11px' : '14px')
+      .style('fill', isContainer ? style.color : 'white');
+
     this.renderStateBadge(container, node, style);
-    
-    // Apply 3D transforms
     this.apply3DStyle(container, style);
   }
   
   /**
-   * Render subworkflow node (rounded rectangle)
+   * Render subworkflow node (rounded rectangle).
+   * When node.width/height are set by ELKLayout renders as a translucent container.
    */
   private renderSubworkflowNode(
     container: any,
     node: D3Node,
     style: StyleConfig
   ): void {
-    const width = 140;
-    const height = 50;
-    
+    const isContainer = node.width !== undefined;
+    const width = node.width ?? 140;
+    const height = node.height ?? 50;
+
     container.append('rect')
       .attr('class', 'node-background')
       .attr('width', width)
@@ -166,22 +176,25 @@ export class NodeRenderer {
       .attr('rx', 6)
       .attr('ry', 6)
       .attr('fill', style.color)
-      .attr('stroke', this.getStrokeColor(style))
-      .attr('stroke-width', this.getStrokeWidth(style))
-      .style('filter', this.getFilter(style))
+      .attr('fill-opacity', isContainer ? 0.08 : 1.0)
+      .attr('stroke', isContainer ? style.color : this.getStrokeColor(style))
+      .attr('stroke-width', isContainer ? 2 : this.getStrokeWidth(style))
+      .attr('stroke-dasharray', isContainer ? '6,3' : null)
+      .style('filter', isContainer ? 'none' : this.getFilter(style))
       .append('title').text(`${node.name}\n${node.id}\nState: ${node.state}`);
 
     container.append('text')
       .attr('class', 'node-label')
       .attr('text-anchor', 'middle')
-      .attr('dy', '0.35em')
+      .attr('y', isContainer ? -height / 2 + 14 : 0)
+      .attr('dy', isContainer ? 0 : '0.35em')
       .text(node.name)
-      .style('font-size', '12px')
-      .style('fill', 'white');
+      .style('font-size', isContainer ? '11px' : '12px')
+      .style('fill', isContainer ? style.color : 'white');
 
     this.renderStateBadge(container, node, style);
     if (node.scatter) {
-      this.renderScatterProgress(container, node, style, height / 2 + 8);
+      this.renderScatterProgress(container, node, style, isContainer ? height / 2 - 20 : height / 2 + 8);
     }
     this.apply3DStyle(container, style);
   }

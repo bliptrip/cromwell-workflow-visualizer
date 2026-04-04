@@ -5,6 +5,7 @@ Outputs JSON AST to stdout.
 """
 
 import json
+import re
 import sys
 import os
 from pathlib import Path
@@ -95,13 +96,17 @@ def extract_workflows(doc):
     workflows.append(workflow_data)
     return workflows
 
-def extract_calls(body) -> list:
+def extract_calls(body, sibling_names=None) -> list:
     """Extract call statements from workflow body."""
     calls = []
-    
+
     if not body:
         return calls
-    
+
+    # Collect sibling call names in this scope for implicit dependency detection
+    if sibling_names is None:
+        sibling_names = {el.name for el in body if isinstance(el, WDL.Tree.Call)}
+
     for element in body:
         if isinstance(element, WDL.Tree.Call):
             call_data = {
@@ -110,37 +115,48 @@ def extract_calls(body) -> list:
                 'alias': element.name,
                 'inputs': {},
                 'after': [],
+                'dependencies': [],
                 'scatter_index': None,
                 'conditional': None
             }
-            
-            # Extract inputs
+
+            # Extract inputs and scan for implicit sibling dependencies
             if element.inputs:
+                dep_set = set()
                 for k, v in element.inputs.items():
-                    call_data['inputs'][k] = str(v)
-            
+                    v_str = str(v)
+                    call_data['inputs'][k] = v_str
+                    # Match "CallName.something" where CallName is a sibling call
+                    for m in re.finditer(r'\b(\w+)\.\w+', v_str):
+                        ref = m.group(1)
+                        if ref in sibling_names and ref != element.name:
+                            dep_set.add(ref)
+                call_data['dependencies'] = sorted(dep_set)
+
             # Extract after dependencies
             if hasattr(element, 'after') and element.after:
                 call_data['after'] = [str(a) for a in element.after]
-            
+
             calls.append(call_data)
-        
+
         # Also check within scatter blocks
         elif isinstance(element, WDL.Tree.Scatter):
-            scatter_calls = extract_calls(element.body)
+            sc_siblings = {el.name for el in element.body if isinstance(el, WDL.Tree.Call)}
+            scatter_calls = extract_calls(element.body, sc_siblings)
             for call in scatter_calls:
                 call['scatter_index'] = element.variable
                 call['scatter_expr'] = str(element.expr)
             calls.extend(scatter_calls)
-        
+
         # Check within conditional blocks
         elif isinstance(element, WDL.Tree.Conditional):
-            cond_calls = extract_calls(element.body)
+            cond_siblings = {el.name for el in element.body if isinstance(el, WDL.Tree.Call)}
+            cond_calls = extract_calls(element.body, cond_siblings)
             for call in cond_calls:
                 call['conditional'] = 'conditional'
                 call['condition_expr'] = str(element.expr)
             calls.extend(cond_calls)
-    
+
     return calls
 
 def extract_scatters(body) -> list:

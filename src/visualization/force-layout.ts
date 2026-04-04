@@ -3,8 +3,9 @@
 import * as d3 from 'd3';
 import { D3Node, D3Edge, SimulationConfig, ForceLayoutParams } from '../types/visualization';
 import { RenderGraph } from '../types/graph';
+import { ILayout } from './layout';
 
-export class ForceLayout {
+export class ForceLayout implements ILayout {
   private simulation: d3.Simulation<D3Node, D3Edge> | null = null;
   private nodes: D3Node[] = [];
   private edges: D3Edge[] = [];
@@ -25,11 +26,11 @@ export class ForceLayout {
   /**
    * Initialize the force simulation with graph data
    */
-  initialize(
+  async initialize(
     graph: RenderGraph,
     params?: Partial<ForceLayoutParams>,
     existingPositions?: Map<string, { x: number; y: number }>
-  ): void {
+  ): Promise<void> {
     // Convert graph nodes to D3 nodes, restoring positions for nodes that already exist
     this.nodes = graph.nodes.map((node: any) => {
       const pos = existingPositions?.get(node.id);

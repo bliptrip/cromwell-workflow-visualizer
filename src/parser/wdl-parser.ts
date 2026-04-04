@@ -25,6 +25,7 @@ export interface ParseResult {
       alias: string;
       inputs: Record<string, string>;
       after: string[];
+      dependencies?: string[];
       scatter_index?: string | null;
       scatter_expr?: string;
       conditional?: string | null;

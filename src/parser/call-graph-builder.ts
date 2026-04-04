@@ -124,6 +124,10 @@ export class CallGraphBuilder {
         alias: call.alias,
         scatter: call.scatter_index ? true : false,
         condition: call.condition_expr,
+        dependencies: Array.from(new Set([
+          ...(call.after ?? []),
+          ...(call.dependencies ?? [])
+        ])),
       };
       
       nodes.push(node);

@@ -211,6 +211,7 @@
 
       const workflowId = params.get('workflow') || config.workflowId;
       const wdlFile    = params.get('wdl')      || config.wdlFile;
+      const layoutMode = params.get('layout')   || 'force'; // 'force' or 'elk'
 
       if (!workflowId) {
         document.getElementById('graph-container').textContent =
@@ -238,8 +239,9 @@
         cromwellUrl: '',  // empty = relative URLs → routed through /api proxy on this server
         workflowId,
         wdlFile:    wdlFile    || undefined,
+        layout:     layoutMode === 'elk' ? 'elk' : 'force',
         autoPoll:   true,
-        pollInterval: 5000,
+        pollInterval: 30000, //seconds
         onNodeHover: (node) => node ? showTooltip(node) : hideTooltip(),
         onError: (err) => console.error('Visualizer error:', err),
       });

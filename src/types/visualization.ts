@@ -96,6 +96,7 @@ export interface VisualizationOptions {
   pollInterval?: number;
   autoPoll?: boolean;
   nodeStateStyles?: StateStyleMap;
+  layout?: 'force' | 'elk';
   onNodeClick?: (node: GraphNode) => void;
   onNodeHover?: (node: GraphNode | null) => void;
   onStateChange?: (state: Record<string, unknown>) => void;
