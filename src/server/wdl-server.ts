@@ -2,6 +2,15 @@ import { Request, Response } from 'express';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { WdlParser } from '../parser/wdl-parser';
+import { ParseResult } from '../parser/wdl-parser';
+
+interface ParseCacheEntry {
+  result: ParseResult;
+  mtimeMs: number;
+}
+
+// In-process cache keyed by absolute file path; invalidated when the file changes on disk
+const parseCache = new Map<string, ParseCacheEntry>();
 
 export function createWdlMiddleware(wdlDir: string) {
   const resolvedWdlDir = path.resolve(wdlDir);
@@ -70,8 +79,17 @@ export function createWdlParseHandler(wdlDir: string) {
     const baseDir = req.query['baseDir'] as string | undefined;
 
     try {
+      const stat = await fs.stat(absolutePath);
+      const cached = parseCache.get(absolutePath);
+      if (cached && cached.mtimeMs === stat.mtimeMs) {
+        console.log(`[wdl/parse] cache hit for ${absolutePath}`);
+        res.json(cached.result);
+        return;
+      }
+
       console.log(`[wdl/parse] parsing ${absolutePath} (baseDir: ${baseDir ?? resolvedWdlDir})`);
       const result = await WdlParser.parseFile(absolutePath, baseDir ?? resolvedWdlDir);
+      parseCache.set(absolutePath, { result, mtimeMs: stat.mtimeMs });
       res.json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';

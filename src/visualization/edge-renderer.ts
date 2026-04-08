@@ -52,25 +52,39 @@ export class EdgeRenderer {
   }
   
   /**
+   * Effective connection radius for a node.
+   * Container nodes (workflow/subworkflow) use half their shorter dimension;
+   * task nodes use their radius directly.
+   */
+  private effectiveRadius(node: D3Node): number {
+    if (node.width !== undefined && node.height !== undefined) {
+      return Math.min(node.width, node.height) / 2;
+    }
+    return node.radius ?? 20;
+  }
+
+  /**
    * Generate path string based on edge type
    */
   private generatePath(edge: D3Edge): string {
     const source = edge.source as D3Node;
     const target = edge.target as D3Node;
-    
+
     const x1 = source.x ?? 0;
     const y1 = source.y ?? 0;
     const x2 = target.x ?? 0;
     const y2 = target.y ?? 0;
-    
+    const r1 = this.effectiveRadius(source);
+    const r2 = this.effectiveRadius(target);
+
     switch (this.edgeType) {
       case 'curved':
-        return this.generateCurvedPath(x1, y1, x2, y2, source.radius, target.radius);
+        return this.generateCurvedPath(x1, y1, x2, y2, r1, r2);
       case 'step':
-        return this.generateStepPath(x1, y1, x2, y2, source.radius, target.radius);
+        return this.generateStepPath(x1, y1, x2, y2, r1, r2);
       case 'straight':
       default:
-        return this.generateStraightPath(x1, y1, x2, y2, source.radius, target.radius);
+        return this.generateStraightPath(x1, y1, x2, y2, r1, r2);
     }
   }
   

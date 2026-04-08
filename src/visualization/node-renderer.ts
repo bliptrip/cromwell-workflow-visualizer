@@ -86,6 +86,13 @@ export class NodeRenderer {
         }
         this.unhighlightNode(d.id);
       });
+
+    // Raise task nodes to top of DOM so their hit areas always take priority
+    // over the container background rects that would otherwise intercept events.
+    this.container
+      .selectAll<SVGGElement, D3Node>('.graph-node')
+      .filter((d: D3Node) => d.type === 'task')
+      .raise();
   }
   
   /**
@@ -138,6 +145,9 @@ export class NodeRenderer {
       .attr('stroke-width', isContainer ? 2 : this.getStrokeWidth(style))
       .attr('stroke-dasharray', isContainer ? '6,3' : null)
       .style('filter', isContainer ? 'none' : this.getFilter(style))
+      // Container interior must not steal pointer events from child task nodes;
+      // the label text above still receives events for container hover/click.
+      .style('pointer-events', isContainer ? 'none' : null)
       .append('title').text(`${node.name}\n${node.id}\nState: ${node.state}`);
 
     container.append('text')
@@ -181,6 +191,7 @@ export class NodeRenderer {
       .attr('stroke-width', isContainer ? 2 : this.getStrokeWidth(style))
       .attr('stroke-dasharray', isContainer ? '6,3' : null)
       .style('filter', isContainer ? 'none' : this.getFilter(style))
+      .style('pointer-events', isContainer ? 'none' : null)
       .append('title').text(`${node.name}\n${node.id}\nState: ${node.state}`);
 
     container.append('text')

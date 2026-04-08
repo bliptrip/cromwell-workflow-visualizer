@@ -68,30 +68,29 @@ export class CallGraphBuilder {
       }
     }
     
-    // Link imported sub-workflow nodes to their call sites.
-    // After processCalls, a call like `call preprocessing.PreprocessingReads` produces a
-    // leaf node `EmpiricalFullPipeline.PreprocessingReads` (type task, no children).
-    // processImportedWorkflow produces a separate root node `preprocessing.PreprocessingReads`
+    // Link imported sub-workflow nodes to their call sites — for every workflow
+    // in the graph, not just the root.  After processCalls/processScatters, a
+    // call like `call snpcalling.SNPCalling` produces a leaf node
+    // `mapping.EmpiricalReads.SNPCalling` (type task, no children).
+    // processImportedWorkflow produced a separate root node `snpcalling.SNPCalling`
     // (parent null) with the actual task children.
-    // Here we merge: the call node adopts the imported node's children and is promoted to
-    // subworkflow, and the redundant imported root node is removed.
+    // Here we merge at all depths: the call node adopts the imported node's
+    // children and is promoted to subworkflow, and the redundant imported root
+    // node is removed.
     if (parseResult.workflows && parseResult.workflows.length > 0) {
-      const workflow = parseResult.workflows[0];
-      for (const call of workflow.calls) {
-        if (!call.task || !call.task.includes('.')) continue; // local task, not a sub-workflow import
-        const callNodeId = `${workflow.name}.${call.name}`;
-        const callNode = nodes.find(n => n.id === callNodeId);
-        const importedIdx = nodes.findIndex(n => n.id === call.task && !n.parent);
-        if (callNode && importedIdx >= 0) {
-          const importedNode = nodes[importedIdx];
-          callNode.type = 'subworkflow';
-          for (const childId of importedNode.children) {
-            const child = nodes.find(n => n.id === childId);
-            if (child) child.parent = callNodeId;
-            if (!callNode.children.includes(childId)) callNode.children.push(childId);
-          }
-          nodes.splice(importedIdx, 1);
-        }
+      const rootWf = parseResult.workflows[0];
+      this.linkWorkflowSubcalls(
+        rootWf.calls, rootWf.scatter ?? [], rootWf.conditionals ?? [],
+        rootWf.name, nodes
+      );
+    }
+    for (const resolvedImp of (parseResult.resolved_imports ?? [])) {
+      for (const wf of (resolvedImp.workflows ?? [])) {
+        const wfId = `${resolvedImp.namespace}.${wf.name}`;
+        this.linkWorkflowSubcalls(
+          wf.calls ?? [], wf.scatter ?? [], wf.conditionals ?? [],
+          wfId, nodes
+        );
       }
     }
 
@@ -143,63 +142,70 @@ export class CallGraphBuilder {
   /**
    * Process scatter statements and add nodes
    */
+  // canonicalPrefix is the workflow-level ID used to build task node IDs that
+  // match Cromwell's metadata keys (e.g. "preprocessing.PreprocessingReads.GenerateBarcodes").
+  // It stays constant as we recurse into nested scatter/conditional containers;
+  // only parentId changes to track the visual containment hierarchy.
   private static processScatters(
     scatters: any[],
     parentId: string,
     nodes: WdlGraphNode[],
-    source: string
+    source: string,
+    canonicalPrefix?: string
   ): void {
+    const prefix = canonicalPrefix ?? parentId;
+
     for (const scatter of scatters) {
       const scatterId = `${parentId}.scatter_${scatter.variable}`;
-      
+
       const scatterNode: WdlGraphNode = {
         id: scatterId,
         name: `scatter_${scatter.variable}`,
-        type: 'subworkflow', // Scatter blocks are like subworkflows
+        type: 'subworkflow',
         parent: parentId,
         children: [],
         source,
         scatter: true,
       };
-      
+
       nodes.push(scatterNode);
-      
-      // Add to parent's children
+
       const parent = nodes.find(n => n.id === parentId);
-      if (parent) {
-        parent.children.push(scatterId);
-      }
-      
-      // Process calls within scatter
+      if (parent) parent.children.push(scatterId);
+
       if (scatter.calls) {
         for (const call of scatter.calls) {
-          const nodeId = `${scatterId}.${call.name}`;
-          nodes.push({
-            id: nodeId,
-            name: call.name,
-            type: 'task',
-            parent: scatterId,
-            children: [],
-            source,
-            scatter: true,
-            alias: call.alias,
-          });
-          scatterNode.children.push(nodeId);
+          // Use the workflow-level canonical ID so it matches Cromwell metadata keys.
+          const nodeId = `${prefix}.${call.name}`;
+          if (!nodes.some(n => n.id === nodeId)) {
+            nodes.push({
+              id: nodeId,
+              name: call.name,
+              type: 'task',
+              parent: scatterId,
+              children: [],
+              source,
+              scatter: true,
+              alias: call.alias,
+            });
+          } else {
+            const existing = nodes.find(n => n.id === nodeId)!;
+            existing.parent = scatterId;
+            existing.scatter = true;
+          }
+          if (!scatterNode.children.includes(nodeId)) scatterNode.children.push(nodeId);
         }
       }
-      
-      // Process nested scatters
+
       if (scatter.nested_scatters) {
-        this.processScatters(scatter.nested_scatters, scatterId, nodes, source);
+        this.processScatters(scatter.nested_scatters, scatterId, nodes, source, prefix);
       }
-      
-      // Process nested conditionals
       if (scatter.nested_conditionals) {
-        this.processConditionals(scatter.nested_conditionals, scatterId, nodes, source);
+        this.processConditionals(scatter.nested_conditionals, scatterId, nodes, source, prefix);
       }
     }
   }
-  
+
   /**
    * Process conditional (if) statements and add nodes
    */
@@ -207,57 +213,57 @@ export class CallGraphBuilder {
     conditionals: any[],
     parentId: string,
     nodes: WdlGraphNode[],
-    source: string
+    source: string,
+    canonicalPrefix?: string
   ): void {
+    const prefix = canonicalPrefix ?? parentId;
+
     for (const conditional of conditionals) {
-      // Create a hash from the condition expression for a stable ID
       const conditionHash = this.hashString(conditional.expression);
       const condId = `${parentId}.if_${conditionHash}`;
-      
+
       const condNode: WdlGraphNode = {
         id: condId,
         name: 'if',
-        type: 'subworkflow', // Conditionals are like subworkflows
+        type: 'subworkflow',
         parent: parentId,
         children: [],
         source,
         condition: conditional.expression,
       };
-      
+
       nodes.push(condNode);
-      
-      // Add to parent's children
+
       const parent = nodes.find(n => n.id === parentId);
-      if (parent) {
-        parent.children.push(condId);
-      }
-      
-      // Process calls within conditional
+      if (parent) parent.children.push(condId);
+
       if (conditional.calls) {
         for (const call of conditional.calls) {
-          const nodeId = `${condId}.${call.name}`;
-          nodes.push({
-            id: nodeId,
-            name: call.name,
-            type: 'task',
-            parent: condId,
-            children: [],
-            source,
-            condition: 'conditional',
-            alias: call.alias,
-          });
-          condNode.children.push(nodeId);
+          const nodeId = `${prefix}.${call.name}`;
+          if (!nodes.some(n => n.id === nodeId)) {
+            nodes.push({
+              id: nodeId,
+              name: call.name,
+              type: 'task',
+              parent: condId,
+              children: [],
+              source,
+              condition: 'conditional',
+              alias: call.alias,
+            });
+          } else {
+            const existing = nodes.find(n => n.id === nodeId)!;
+            existing.parent = condId;
+          }
+          if (!condNode.children.includes(nodeId)) condNode.children.push(nodeId);
         }
       }
-      
-      // Process nested scatters
+
       if (conditional.nested_scatters) {
-        this.processScatters(conditional.nested_scatters, condId, nodes, source);
+        this.processScatters(conditional.nested_scatters, condId, nodes, source, prefix);
       }
-      
-      // Process nested conditionals
       if (conditional.nested_conditionals) {
-        this.processConditionals(conditional.nested_conditionals, condId, nodes, source);
+        this.processConditionals(conditional.nested_conditionals, condId, nodes, source, prefix);
       }
     }
   }
@@ -403,5 +409,83 @@ export class CallGraphBuilder {
     }
     
     return depths;
+  }
+
+  // ── Sub-workflow linking helpers ──────────────────────────────────────────
+
+  /**
+   * Link all namespace-qualified calls in a workflow (top-level, scatter, and
+   * conditional) to their imported sub-workflow nodes, promoting the call node
+   * to 'subworkflow' and adopting its children.
+   */
+  private static linkWorkflowSubcalls(
+    calls: any[],
+    scatters: any[],
+    conditionals: any[],
+    workflowId: string,
+    nodes: WdlGraphNode[]
+  ): void {
+    for (const call of calls) {
+      if (call.task?.includes('.')) {
+        this.linkOneSubworkflowCall(`${workflowId}.${call.name}`, call.task, nodes);
+      }
+    }
+    this.linkScatterSubcalls(scatters, workflowId, nodes);
+    this.linkConditionalSubcalls(conditionals, workflowId, nodes);
+  }
+
+  private static linkScatterSubcalls(
+    scatters: any[],
+    workflowId: string,
+    nodes: WdlGraphNode[]
+  ): void {
+    for (const scatter of scatters) {
+      for (const call of (scatter.calls ?? [])) {
+        if (call.task?.includes('.')) {
+          this.linkOneSubworkflowCall(`${workflowId}.${call.name}`, call.task, nodes);
+        }
+      }
+      this.linkScatterSubcalls(scatter.nested_scatters ?? [], workflowId, nodes);
+      this.linkConditionalSubcalls(scatter.nested_conditionals ?? [], workflowId, nodes);
+    }
+  }
+
+  private static linkConditionalSubcalls(
+    conditionals: any[],
+    workflowId: string,
+    nodes: WdlGraphNode[]
+  ): void {
+    for (const cond of conditionals) {
+      for (const call of (cond.calls ?? [])) {
+        if (call.task?.includes('.')) {
+          this.linkOneSubworkflowCall(`${workflowId}.${call.name}`, call.task, nodes);
+        }
+      }
+      this.linkScatterSubcalls(cond.nested_scatters ?? [], workflowId, nodes);
+      this.linkConditionalSubcalls(cond.nested_conditionals ?? [], workflowId, nodes);
+    }
+  }
+
+  /**
+   * Promote a single call node to subworkflow and adopt the imported node's
+   * children. The imported root node is removed from the graph.
+   */
+  private static linkOneSubworkflowCall(
+    callNodeId: string,
+    taskId: string,
+    nodes: WdlGraphNode[]
+  ): void {
+    const callNode = nodes.find(n => n.id === callNodeId);
+    const importedIdx = nodes.findIndex(n => n.id === taskId && !n.parent);
+    if (!callNode || importedIdx < 0) return;
+
+    const importedNode = nodes[importedIdx];
+    callNode.type = 'subworkflow';
+    for (const childId of importedNode.children) {
+      const child = nodes.find(n => n.id === childId);
+      if (child) child.parent = callNodeId;
+      if (!callNode.children.includes(childId)) callNode.children.push(childId);
+    }
+    nodes.splice(importedIdx, 1);
   }
 }

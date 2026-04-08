@@ -5,10 +5,35 @@ import { ILayout } from './layout';
 import { RenderGraph } from '../types/graph';
 import { D3Node, D3Edge } from '../types/visualization';
 
+/**
+ * Find the lowest common ancestor container for two nodes.
+ * Returns the LCA node id, or null if the LCA is the virtual ELK root.
+ * ELK requires that an edge be owned by the container that is the LCA of its
+ * endpoints; placing cross-subworkflow edges on a too-high ancestor (e.g. the
+ * virtual root) causes ELK to return NaN dimensions for intermediate containers.
+ */
+function findLCA(srcId: string, tgtId: string, nodeMap: Map<string, D3Node>): string | null {
+  // Collect all ancestors of src (inclusive)
+  const srcAncestors = new Set<string>();
+  let cur: string | null | undefined = srcId;
+  while (cur) {
+    srcAncestors.add(cur);
+    cur = nodeMap.get(cur)?.parent;
+  }
+  // Walk tgt's ancestor chain until we hit one that is also an ancestor of src
+  cur = nodeMap.get(tgtId)?.parent;
+  while (cur) {
+    if (srcAncestors.has(cur)) return cur;
+    cur = nodeMap.get(cur)?.parent;
+  }
+  return null; // LCA is the virtual root
+}
+
 const TASK_RADIUS = 20;
-const CONTAINER_PADDING = 40;
-const NODE_GAP = 20;
-const LAYER_GAP = 60;
+const CONTAINER_PADDING_TOP = 50;   // extra top room for the container label
+const CONTAINER_PADDING_SIDE = 24;
+const NODE_GAP = 30;
+const LAYER_GAP = 80;
 
 export class ELKLayout implements ILayout {
   private nodes: D3Node[] = [];
@@ -38,6 +63,16 @@ export class ELKLayout implements ILayout {
         ...(isContainer ? {} : { width: TASK_RADIUS * 2, height: TASK_RADIUS * 2 }),
         children: [],
         edges: [],
+        // Each container needs its own layoutOptions so ELK recurses correctly
+        ...(isContainer ? {
+          layoutOptions: {
+            'elk.algorithm': 'layered',
+            'elk.direction': 'RIGHT',
+            'elk.spacing.nodeNode': String(NODE_GAP),
+            'elk.layered.spacing.nodeNodeBetweenLayers': String(LAYER_GAP),
+            'elk.padding': `[top=${CONTAINER_PADDING_TOP},left=${CONTAINER_PADDING_SIDE},bottom=${CONTAINER_PADDING_SIDE},right=${CONTAINER_PADDING_SIDE}]`,
+          },
+        } : {}),
       });
     }
 
@@ -52,27 +87,39 @@ export class ELKLayout implements ILayout {
       }
     }
 
-    // Only dependency edges drive LR rank ordering; parent-child is expressed via nesting
-    const depEdges = graph.edges
-      .filter(e => e.type === 'dependency')
-      .map(e => ({
-        id: `dep_${e.source}_${e.target}`,
-        sources: [typeof e.source === 'string' ? e.source : (e.source as any).id],
-        targets: [typeof e.target === 'string' ? e.target : (e.target as any).id],
-      }));
+    // Place each dependency edge on its LCA container's edges array.
+    // ELK requires edges to live on the container that is the LCA of their
+    // endpoints; placing cross-subworkflow edges on the virtual root causes ELK
+    // to return NaN dimensions for intermediate containers.
+    const rootEdges: any[] = [];
+
+    for (const e of graph.edges.filter(e2 => e2.type === 'dependency')) {
+      const srcId = typeof e.source === 'string' ? e.source : (e.source as any).id;
+      const tgtId = typeof e.target === 'string' ? e.target : (e.target as any).id;
+      const elkEdge = {
+        id: `dep_${srcId}_${tgtId}`,
+        sources: [srcId],
+        targets: [tgtId],
+      };
+      const lca = findLCA(srcId, tgtId, nodeMap);
+      if (lca) {
+        elkNodeMap.get(lca)?.edges.push(elkEdge);
+      } else {
+        rootEdges.push(elkEdge);
+      }
+    }
 
     const elkGraph = {
       id: 'root',
       layoutOptions: {
         'elk.algorithm': 'layered',
         'elk.direction': 'RIGHT',
-        'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
         'elk.layered.spacing.nodeNodeBetweenLayers': String(LAYER_GAP),
         'elk.spacing.nodeNode': String(NODE_GAP),
-        'elk.padding': `[top=${CONTAINER_PADDING},left=${CONTAINER_PADDING},bottom=${CONTAINER_PADDING},right=${CONTAINER_PADDING}]`,
+        'elk.padding': `[top=${CONTAINER_PADDING_TOP},left=${CONTAINER_PADDING_SIDE},bottom=${CONTAINER_PADDING_SIDE},right=${CONTAINER_PADDING_SIDE}]`,
       },
       children: rootElkNodes,
-      edges: depEdges,
+      edges: rootEdges,
     };
 
     try {
