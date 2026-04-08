@@ -123,10 +123,13 @@ export function visualize(options: VisualizeOptions): Visualizer {
         metadata = await cromwellClient.getMetadata(workflowId, { expandSubWorkflows: true });
       }
       
-      // Render: metadata-based graph is authoritative when available (full
-      // inline tree from expandSubWorkflows=true covers all nesting depths).
-      // Fall back to WDL-only static rendering if no metadata yet.
-      if (metadata) {
+      // Render: prefer WDL+metadata merge (gives dependency edges for proper
+      // LR layout). Fall back to metadata-only if no WDL, or WDL-only if no
+      // metadata yet.
+      if (wdlGraph && metadata) {
+        const graph = GraphMerger.merge(wdlGraph, metadata, { collapsedScatter });
+        viz.render(graph);
+      } else if (metadata) {
         const graph = GraphMerger.buildFromMetadata(metadata, { collapsedScatter });
         viz.render(graph);
       } else if (wdlGraph) {
@@ -160,7 +163,9 @@ export function visualize(options: VisualizeOptions): Visualizer {
       async (newMetadata) => {
         metadata = newMetadata;
         {
-          const graph = GraphMerger.buildFromMetadata(metadata, { collapsedScatter });
+          const graph = wdlGraph
+            ? GraphMerger.merge(wdlGraph, metadata!, { collapsedScatter })
+            : GraphMerger.buildFromMetadata(metadata!, { collapsedScatter });
           viz.update(graph);
         }
         if (restOptions.onStateChange) {
