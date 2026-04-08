@@ -171,23 +171,8 @@ def extract_calls(body, sibling_names=None) -> list:
 
             calls.append(call_data)
 
-        # Also check within scatter blocks
-        elif isinstance(element, WDL.Tree.Scatter):
-            sc_siblings = {el.name for el in element.body if isinstance(el, WDL.Tree.Call)}
-            scatter_calls = extract_calls(element.body, sc_siblings)
-            for call in scatter_calls:
-                call['scatter_index'] = element.variable
-                call['scatter_expr'] = str(element.expr)
-            calls.extend(scatter_calls)
-
-        # Check within conditional blocks
-        elif isinstance(element, WDL.Tree.Conditional):
-            cond_siblings = {el.name for el in element.body if isinstance(el, WDL.Tree.Call)}
-            cond_calls = extract_calls(element.body, cond_siblings)
-            for call in cond_calls:
-                call['conditional'] = 'conditional'
-                call['condition_expr'] = str(element.expr)
-            calls.extend(cond_calls)
+        # Scatter/conditional calls are captured by extract_scatters/extract_conditionals;
+        # do NOT also add them here or they will be duplicated in the call graph.
 
     return calls
 
