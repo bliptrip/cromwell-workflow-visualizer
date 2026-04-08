@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//home/maule2/.nvm/versions/node/**)",
+      "Read(//usr/local/bin/**)",
+      "Bash(~/.nvm/versions/node/v22.13.0/bin/npm run:*)",
+      "Bash(npx rollup:*)"
+    ]
+  }
+}
