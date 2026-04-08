@@ -96,6 +96,28 @@ def extract_workflows(doc):
     workflows.append(workflow_data)
     return workflows
 
+def build_var_to_calls_map(body, sibling_names: set) -> dict:
+    """
+    Scan workflow-level Decl nodes to build a map of variable_name → {call_names}.
+    This resolves the case where a call's output is stored in a workflow-level
+    variable and then passed to another call, creating an indirect dependency:
+      File idx = GenomeIndex.bwa_index   # Decl references GenomeIndex
+      call EmpiricalReads { input: idx = idx }  # uses var, not GenomeIndex directly
+    """
+    var_to_calls = {}
+    for element in (body or []):
+        if isinstance(element, WDL.Tree.Decl):
+            refs = set()
+            expr_str = str(element.expr) if hasattr(element, 'expr') and element.expr else ''
+            for m in re.finditer(r'\b(\w+)\.\w+', expr_str):
+                ref = m.group(1)
+                if ref in sibling_names:
+                    refs.add(ref)
+            if refs:
+                var_to_calls[element.name] = refs
+    return var_to_calls
+
+
 def extract_calls(body, sibling_names=None) -> list:
     """Extract call statements from workflow body."""
     calls = []
@@ -106,6 +128,10 @@ def extract_calls(body, sibling_names=None) -> list:
     # Collect sibling call names in this scope for implicit dependency detection
     if sibling_names is None:
         sibling_names = {el.name for el in body if isinstance(el, WDL.Tree.Call)}
+
+    # Build a map of workflow-level variable → calls it references so we can
+    # resolve indirect dependencies (call output stored in a var, var used later).
+    var_to_calls = build_var_to_calls_map(body, sibling_names)
 
     for element in body:
         if isinstance(element, WDL.Tree.Call):
