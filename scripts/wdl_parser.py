@@ -146,17 +146,23 @@ def extract_calls(body, sibling_names=None) -> list:
                 'conditional': None
             }
 
-            # Extract inputs and scan for implicit sibling dependencies
+            # Extract inputs and scan for implicit sibling dependencies.
+            # Also resolve references through workflow-level intermediate variables.
             if element.inputs:
                 dep_set = set()
                 for k, v in element.inputs.items():
                     v_str = str(v)
                     call_data['inputs'][k] = v_str
-                    # Match "CallName.something" where CallName is a sibling call
+                    # Direct reference: CallName.output_field
                     for m in re.finditer(r'\b(\w+)\.\w+', v_str):
                         ref = m.group(1)
                         if ref in sibling_names and ref != element.name:
                             dep_set.add(ref)
+                    # Indirect reference: bare variable that maps to a call output
+                    for m in re.finditer(r'\b(\w+)\b', v_str):
+                        ref = m.group(1)
+                        if ref in var_to_calls:
+                            dep_set.update(var_to_calls[ref] - {element.name})
                 call_data['dependencies'] = sorted(dep_set)
 
             # Extract after dependencies
