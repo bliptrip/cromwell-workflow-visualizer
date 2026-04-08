@@ -349,6 +349,19 @@ cromwell-workflow-visualizer/
 - Translucent dashed container boxes
 - Depth-sorted rendering (containers behind tasks)
 
+#### Edge Ownership and LCA
+
+ELK's compound graph model requires every edge to be "owned" by the Lowest
+Common Ancestor (LCA) of its two endpoints — the deepest container that
+encloses both. For example, an edge from `SubworkflowA.TaskX` to
+`SubworkflowB.TaskY` must be declared on their shared parent `Workflow`, not
+on either subworkflow or the virtual ELK root.
+
+Declaring an edge on the wrong container causes ELK to return `NaN` dimensions
+for the intermediate containers it crosses, breaking the entire layout. The
+implementation walks each edge's endpoint parent chains to find the LCA before
+building the ELK input graph.
+
 Switch between layouts:
 - URL parameter: `?layout=elk` in browser
 - Programmatically: `viz.switchLayout('elk')`
