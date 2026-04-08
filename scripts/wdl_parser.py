@@ -336,7 +336,7 @@ def resolve_imports_recursively(wdl_path: str, base_dir: str = None, visited: se
                 visited.copy(),
                 max_depth - 1
             )
-            
+
             if 'error' not in imported_result:
                 resolved_imports.append({
                     'namespace': imp['namespace'],
@@ -345,6 +345,12 @@ def resolve_imports_recursively(wdl_path: str, base_dir: str = None, visited: se
                     'workflows': imported_result.get('workflows', []),
                     'tasks': imported_result.get('tasks', [])
                 })
+                # Propagate transitive imports so the TypeScript builder can link
+                # sub-sub-workflow call nodes all the way to leaf tasks.
+                for sub_imp in imported_result.get('resolved_imports', []):
+                    if not any(r['resolved_file'] == sub_imp['resolved_file']
+                               for r in resolved_imports):
+                        resolved_imports.append(sub_imp)
     
     result['resolved_imports'] = resolved_imports
     
